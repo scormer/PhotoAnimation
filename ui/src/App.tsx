@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
+  ActionIcon,
   Alert,
   Button,
-  Grid,
+  Badge,
   Group,
   Menu,
   Modal,
@@ -18,13 +19,17 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  Gauge,
   Music,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pause,
   Play,
   Redo2,
   RefreshCw,
   Save,
   Settings2,
+  SlidersHorizontal,
   Undo2,
 } from "lucide-react";
 import { api } from "./api/client";
@@ -35,6 +40,7 @@ import { fmtTime, MusicTrimModal } from "./music/MusicTrimModal";
 import { TransitionPanel } from "./timeline/TransitionPanel";
 import { FramingEditor } from "./framing/FramingEditor";
 import { MotionEditorModal, type MotionMode } from "./framing/MotionEditorModal";
+import { FullscreenControls } from "./preview/FullscreenControls";
 import { WebGLPreview } from "./preview/WebGLPreview";
 import { useProjectStore } from "./store/useProjectStore";
 import { StudioTimeline } from "./timeline/StudioTimeline";
@@ -52,6 +58,7 @@ declare global {
         pick_save_mp4: () => Promise<string | null>;
         pick_save_project?: (name: string) => Promise<string | null>;
         pick_open_project?: () => Promise<string | null>;
+        set_fullscreen?: (on: boolean) => Promise<boolean>;
       };
     };
   }
@@ -91,6 +98,17 @@ export const App: React.FC = () => {
   const [exportStatus, setExportStatus] = useState<{ progress: number; message: string } | null>(null);
   const [openWarnings, setOpenWarnings] = useState<string[]>([]);
   const [busyProgress, setBusyProgress] = useState<number | null>(null);
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [railOpen, setRailOpenState] = useState(() => localStorage.getItem("beatframe.rail") !== "closed");
+  const setRailOpen = (open: boolean) => {
+    setRailOpenState(open);
+    localStorage.setItem("beatframe.rail", open ? "open" : "closed");
+  };
+  // Studio height budget, so the preview row + photo bin + timeline fit the window (9:16 especially)
+  const studioRef = React.useRef<HTMLDivElement | null>(null);
+  const previewRowRef = React.useRef<HTMLDivElement | null>(null);
+  const sidePanelRef = React.useRef<HTMLDivElement | null>(null);
+  const [layout, setLayout] = useState({ previewMaxH: 0, canvasMaxH: 290 });
 
   useEffect(() => {
     api.registry().then(setRegistry).catch((err) => setError(String(err)));
@@ -193,6 +211,100 @@ export const App: React.FC = () => {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Full-screen preview: in the desktop app the window itself goes full screen (WebView2 alone only
+  // fills the window); in a browser, the page does. The preview canvas then covers the viewport.
+  const setFullscreen = React.useCallback(async (on: boolean) => {
+    setPreviewFullscreen(on);
+    const bridge = window.pywebview?.api?.set_fullscreen;
+    try {
+      if (bridge) await bridge(on);
+      else if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+      else if (!on && document.fullscreenElement) await document.exitFullscreen();
+    } catch {
+      // Window-sized overlay still works without real full screen
+    }
+  }, []);
+  useEffect(() => {
+    // Browser: Esc leaves page full screen by itself; follow it
+    const onChange = () => {
+      if (!document.fullscreenElement && !window.pywebview?.api?.set_fullscreen) setPreviewFullscreen(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  // Space = play/pause, F = full-screen preview, Esc = leave it (not while typing or in a dialog)
+  const playKeys = React.useRef({ isPlaying, previewFullscreen, setIsPlaying, setFullscreen });
+  playKeys.current = { isPlaying, previewFullscreen, setIsPlaying, setFullscreen };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const st = playKeys.current;
+      if (!useProjectStore.getState().project) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [role='listbox']")) return;
+      // Mantine keeps empty roots of closed dialogs mounted; only an open one has content
+      if (document.querySelector(".mantine-Modal-content, .mantine-Drawer-content")) return;
+      if (e.key === " " || e.code === "Space") {
+        e.preventDefault();
+        if (el instanceof HTMLButtonElement) el.blur(); // else the focused button would also click
+        st.setIsPlaying(!st.isPlaying);
+      } else if (e.key === "f" || e.key === "F") {
+        e.preventDefault();
+        void st.setFullscreen(!st.previewFullscreen);
+      } else if (e.key === "Escape" && st.previewFullscreen) {
+        e.preventDefault();
+        void st.setFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Everything else in the studio (toolbar, alerts, photo bin, timeline) keeps its natural height;
+  // the preview row gets the rest of the window, and the start/end canvas shrinks to match it.
+  useEffect(() => {
+    const measure = () => {
+      const studio = studioRef.current;
+      const row = previewRowRef.current;
+      if (!studio || !row) return;
+      const others = studio.offsetHeight - row.offsetHeight;
+      const previewMaxH = Math.max(280, window.innerHeight - others);
+      let canvasMaxH = 290;
+      const side = sidePanelRef.current;
+      const canvasBox = side?.querySelector<HTMLElement>("[data-framing-canvas]");
+      if (side && canvasBox) {
+        // Height of the side-panel column holding the canvas (panels may sit side by side or stack)
+        const top = side.getBoundingClientRect().top;
+        const left = canvasBox.getBoundingClientRect().left;
+        let bottom = top;
+        for (const item of Array.from(side.children) as HTMLElement[]) {
+          const r = item.getBoundingClientRect();
+          if (left >= r.left && left < r.right) bottom = Math.max(bottom, r.bottom);
+        }
+        const nonCanvas = bottom - top - canvasBox.offsetHeight;
+        canvasMaxH = Math.max(140, Math.min(290, previewMaxH - nonCanvas - 12));
+      }
+      setLayout((old) =>
+        Math.abs(old.previewMaxH - previewMaxH) < 2 && Math.abs(old.canvasMaxH - canvasMaxH) < 2
+          ? old
+          : { previewMaxH, canvasMaxH }
+      );
+    };
+    const ro = new ResizeObserver(measure);
+    const observe = () => {
+      ro.disconnect();
+      for (const el of [studioRef.current, previewRowRef.current, sidePanelRef.current]) if (el) ro.observe(el);
+    };
+    observe();
+    measure();
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [project !== null, project?.output.aspect]);
 
   const handleLaunchDemo = (profile: string, aspect: string) =>
     runAction("Generating demo project...", async () => {
@@ -379,25 +491,232 @@ export const App: React.FC = () => {
   const fit = project.fit_report;
   const fps = project.output.fps[0] / project.output.fps[1];
   const totalDurS = (project.timeline.total_frames || 0) / fps;
+  const outAspect = project.output.width / Math.max(1, project.output.height);
+  const isPortrait = outAspect < 1;
+
+  const fitColor = fit ? (fit.state === "good" ? "teal" : "yellow") : "gray";
+  const replan = (label: string, body: Parameters<typeof api.replan>[1]) =>
+    runAction(label, async () => applySession(await api.replan(project.project_id, body)));
+  const changeAspect = (v: string | null) => {
+    if (!v || v === project.output.aspect) return;
+    const hasManual = shots.some((s) => s.motion.locked);
+    if (
+      hasManual &&
+      !window.confirm(
+        `Switch to ${v}? Every photo will be re-framed for the new shape, and your manual start/end edits will be reset (Undo restores them).`
+      )
+    )
+      return;
+    replan(`Re-framing for ${v}...`, { aspect: v });
+  };
+  const songLabel = songRange ? `${fmtTime(songRange.in)}–${fmtTime(songRange.out)}` : "Whole song";
+
+  /** Project settings that change rarely: a collapsible left rail, so the work area gets the width. */
+  const projectRail = railOpen ? (
+    <Stack gap="sm">
+      <Group justify="space-between" wrap="nowrap">
+        <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+          Project settings
+        </Text>
+        <Tooltip label="Collapse">
+          <ActionIcon size="sm" variant="subtle" color="gray" aria-label="Collapse settings" onClick={() => setRailOpen(false)}>
+            <PanelLeftClose size={15} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+      <Select
+        size="xs"
+        label="Video format"
+        description="Re-frames every photo"
+        disabled={busy}
+        value={project.output.aspect}
+        allowDeselect={false}
+        onChange={changeAspect}
+        data={OUTPUT_FORMATS.map((f) => ({ value: f.aspect, label: f.label }))}
+      />
+      <Select
+        size="xs"
+        label="Pace"
+        disabled={busy}
+        value={project.style.pace}
+        allowDeselect={false}
+        onChange={(v) => v && replan("Re-planning pace...", { pace: v as PaceMode })}
+        data={[
+          { value: "auto", label: "Auto (follows the music)" },
+          { value: "relaxed", label: "Relaxed" },
+          { value: "balanced", label: "Balanced" },
+          { value: "energetic", label: "Energetic" },
+        ]}
+      />
+      <Select
+        size="xs"
+        label="Movement"
+        disabled={busy}
+        value={project.style.movement}
+        allowDeselect={false}
+        onChange={(v) => v && replan("Re-planning movement...", { movement: v as MovementStyle })}
+        data={[
+          { value: "subtle", label: "Subtle" },
+          { value: "normal", label: "Normal" },
+          { value: "dramatic", label: "Dramatic" },
+        ]}
+      />
+      <Select
+        size="xs"
+        label="Transitions"
+        disabled={busy}
+        value={project.style.transitions}
+        allowDeselect={false}
+        onChange={(v) => v && replan("Re-planning transitions...", { transitions: v as TransitionStyle })}
+        data={[
+          { value: "smooth", label: "Smooth" },
+          { value: "mixed", label: "Mixed" },
+          { value: "punchy", label: "Punchy" },
+          { value: "cuts_only", label: "Cuts only" },
+        ]}
+      />
+      <Button
+        size="xs"
+        variant="light"
+        leftSection={<RefreshCw size={13} />}
+        disabled={busy}
+        onClick={() => replan("Re-planning with new seed...", { seed: project.style.seed + 1 })}
+      >
+        Re-plan (new variation)
+      </Button>
+      <Stack gap={4}>
+        <Text size="xs" fw={500}>
+          Song
+        </Text>
+        <Button
+          size="xs"
+          variant={songTrimmed ? "filled" : "light"}
+          color="grape"
+          leftSection={<Music size={13} />}
+          disabled={busy}
+          onClick={() => setTrimOpen(true)}
+        >
+          {songLabel}
+        </Button>
+      </Stack>
+      <Button
+        size="xs"
+        variant="outline"
+        leftSection={<Settings2 size={13} />}
+        disabled={busy}
+        onClick={() => setConfigOpen(true)}
+      >
+        Algorithms & AI
+      </Button>
+      {fit && (
+        <Stack
+          gap={6}
+          p="xs"
+          style={{
+            borderRadius: 8,
+            background: fit.state === "good" ? "rgba(20,184,166,0.10)" : "rgba(234,179,8,0.12)",
+            border: `1px solid ${fit.state === "good" ? "rgba(20,184,166,0.35)" : "rgba(234,179,8,0.4)"}`,
+          }}
+        >
+          <Badge size="sm" variant="light" color={fitColor}>
+            Fit: {fit.state.replace("_", " ")}
+          </Badge>
+          <Text size="xs">{fit.message}</Text>
+          {fit.fixes.map((fix) => (
+            <Button
+              key={fix.id}
+              size="compact-xs"
+              variant="light"
+              styles={{ root: { height: "auto", paddingBlock: 4 }, label: { whiteSpace: "normal", textAlign: "left" } }}
+              onClick={() =>
+                runAction(fix.label, async () => applySession(await api.applyFitFix(project.project_id, fix.id)))
+              }
+            >
+              {fix.label}
+            </Button>
+          ))}
+        </Stack>
+      )}
+    </Stack>
+  ) : (
+    <Stack gap="xs" align="center">
+      <Tooltip label="Project settings" position="right">
+        <ActionIcon variant="subtle" color="gray" aria-label="Expand settings" onClick={() => setRailOpen(true)}>
+          <PanelLeftOpen size={16} />
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label={`Format ${project.output.aspect} · Pace ${project.style.pace} · Move ${project.style.movement}`} position="right">
+        <ActionIcon variant="light" onClick={() => setRailOpen(true)} aria-label="Style settings">
+          <SlidersHorizontal size={15} />
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label="Re-plan (new variation)" position="right">
+        <ActionIcon
+          variant="light"
+          disabled={busy}
+          aria-label="Re-plan"
+          onClick={() => replan("Re-planning with new seed...", { seed: project.style.seed + 1 })}
+        >
+          <RefreshCw size={15} />
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label={`Song: ${songLabel}`} position="right">
+        <ActionIcon variant={songTrimmed ? "filled" : "light"} color="grape" disabled={busy} aria-label="Song range" onClick={() => setTrimOpen(true)}>
+          <Music size={15} />
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label="Algorithms & AI" position="right">
+        <ActionIcon variant="outline" disabled={busy} aria-label="Algorithms & AI" onClick={() => setConfigOpen(true)}>
+          <Settings2 size={15} />
+        </ActionIcon>
+      </Tooltip>
+      {fit && (
+        <Tooltip label={`Fit: ${fit.message}`} position="right" multiline maw={320}>
+          <ActionIcon variant="light" color={fitColor} aria-label="Fit advisor" onClick={() => setRailOpen(true)}>
+            <Gauge size={15} />
+          </ActionIcon>
+        </Tooltip>
+      )}
+    </Stack>
+  );
 
   return (
-    <Stack gap="sm" p="md" style={{ maxWidth: 1440, margin: "0 auto" }}>
-      {/* Top Studio Transport & Style Toolbar */}
-      <Group
-        justify="space-between"
-        style={{ background: "#161a24", padding: "8px 14px", borderRadius: 10, border: "1px solid #262b38" }}
+    <div style={{ display: "flex", alignItems: "flex-start" }}>
+    <aside
+      style={{
+        position: "sticky",
+        top: 0,
+        height: "100vh",
+        overflowY: "auto",
+        flex: "none",
+        width: railOpen ? 230 : 48,
+        padding: railOpen ? "14px 12px" : "14px 0",
+        background: "#11151e",
+        borderRight: "1px solid #262b38",
+        zIndex: 21,
+      }}
+    >
+      {projectRail}
+    </aside>
+    <Stack ref={studioRef} gap="sm" p="md" style={{ flex: 1, minWidth: 0 }}>
+      {/* Top toolbar, pinned: project | transport (centre) | export & save */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr auto 1fr",
+          alignItems: "center",
+          gap: 12,
+          background: "#161a24",
+          padding: "8px 14px",
+          borderRadius: 10,
+          border: "1px solid #262b38",
+          position: "sticky",
+          top: 0,
+          zIndex: 20,
+          boxShadow: "0 6px 12px -6px rgba(0,0,0,0.6)",
+        }}
       >
-        <Group gap="xs">
-          <Button
-            size="xs"
-            leftSection={isPlaying ? <Pause size={14} /> : <Play size={14} />}
-            onClick={() => setIsPlaying(!isPlaying)}
-          >
-            {isPlaying ? "Pause" : "Play"}
-          </Button>
-          <Text size="sm" ff="monospace">
-            {currentTimeS.toFixed(2)}s / {totalDurS.toFixed(2)}s
-          </Text>
+        <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
           <Tooltip label={bundlePath ?? "Not saved yet"}>
             <Text size="sm" fw={600} maw={220} truncate="end">
               {project.name}
@@ -422,118 +741,24 @@ export const App: React.FC = () => {
           </Button>
         </Group>
 
-        <Group gap="xs">
-          <Tooltip label="Video format. Changing it re-frames every photo (manual start/end edits are reset).">
-            <Select
-              size="xs"
-              disabled={busy}
-              w={92}
-              value={project.output.aspect}
-              allowDeselect={false}
-              onChange={(v) => {
-                if (!v || v === project.output.aspect) return;
-                const hasManual = shots.some((s) => s.motion.locked);
-                if (
-                  hasManual &&
-                  !window.confirm(
-                    `Switch to ${v}? Every photo will be re-framed for the new shape, and your manual start/end edits will be reset (Undo restores them).`
-                  )
-                )
-                  return;
-                runAction(`Re-framing for ${v}...`, async () =>
-                  applySession(await api.replan(project.project_id, { aspect: v }))
-                );
-              }}
-              data={OUTPUT_FORMATS.map((f) => ({ value: f.aspect, label: f.aspect }))}
-            />
-          </Tooltip>
-          <Select
-            size="xs"
-            disabled={busy}
-            w={125}
-            value={project.style.pace}
-            onChange={(v) =>
-              v &&
-              runAction("Re-planning pace...", async () =>
-                applySession(await api.replan(project.project_id, { pace: v as PaceMode }))
-              )
-            }
-            data={[
-              { value: "auto", label: "Pace: Auto" },
-              { value: "relaxed", label: "Pace: Relaxed" },
-              { value: "balanced", label: "Pace: Balanced" },
-              { value: "energetic", label: "Pace: Energetic" },
-            ]}
-          />
-          <Select
-            size="xs"
-            disabled={busy}
-            w={140}
-            value={project.style.movement}
-            onChange={(v) =>
-              v &&
-              runAction("Re-planning movement...", async () =>
-                applySession(await api.replan(project.project_id, { movement: v as MovementStyle }))
-              )
-            }
-            data={[
-              { value: "subtle", label: "Move: Subtle" },
-              { value: "normal", label: "Move: Normal" },
-              { value: "dramatic", label: "Move: Dramatic" },
-            ]}
-          />
-          <Select
-            size="xs"
-            disabled={busy}
-            w={140}
-            value={project.style.transitions}
-            onChange={(v) =>
-              v &&
-              runAction("Re-planning transitions...", async () =>
-                applySession(await api.replan(project.project_id, { transitions: v as TransitionStyle }))
-              )
-            }
-            data={[
-              { value: "smooth", label: "Trans: Smooth" },
-              { value: "mixed", label: "Trans: Mixed" },
-              { value: "punchy", label: "Trans: Punchy" },
-              { value: "cuts_only", label: "Trans: Cuts Only" },
-            ]}
-          />
-          <Button
-            size="xs"
-            variant="light"
-            leftSection={<RefreshCw size={13} />}
-            disabled={busy}
-            onClick={() =>
-              runAction("Re-planning with new seed...", async () =>
-                applySession(await api.replan(project.project_id, { seed: project.style.seed + 1 }))
-              )
-            }
-          >
-            Re-plan
-          </Button>
-          <Tooltip label="Choose which part of the song to use">
+        <Group gap="sm" wrap="nowrap">
+          <Tooltip label={isPlaying ? "Pause (Space)" : "Play (Space)"}>
             <Button
-              size="xs"
-              variant={songTrimmed ? "filled" : "light"}
-              color="grape"
-              leftSection={<Music size={13} />}
-              disabled={busy}
-              onClick={() => setTrimOpen(true)}
+              size="sm"
+              radius="xl"
+              miw={110}
+              leftSection={isPlaying ? <Pause size={16} /> : <Play size={16} />}
+              onClick={() => setIsPlaying(!isPlaying)}
             >
-              {songRange ? `Song ${fmtTime(songRange.in)}–${fmtTime(songRange.out)}` : "Song"}
+              {isPlaying ? "Pause" : "Play"}
             </Button>
           </Tooltip>
-          <Button
-            size="xs"
-            variant="outline"
-            leftSection={<Settings2 size={13} />}
-            disabled={busy}
-            onClick={() => setConfigOpen(true)}
-          >
-            Algorithms & AI
-          </Button>
+          <Text size="sm" ff="monospace" style={{ whiteSpace: "nowrap" }}>
+            {currentTimeS.toFixed(2)}s / {totalDurS.toFixed(2)}s
+          </Text>
+        </Group>
+
+        <Group gap="xs" justify="flex-end" wrap="nowrap">
           <Button
             size="xs"
             color="teal"
@@ -598,7 +823,7 @@ export const App: React.FC = () => {
             </Menu>
           </Button.Group>
         </Group>
-      </Group>
+      </div>
 
       {errorMessage && (
         <Alert color="red" onClose={() => setError(null)} withCloseButton>
@@ -615,42 +840,45 @@ export const App: React.FC = () => {
         </Alert>
       )}
 
-      {/* Fit Advisor Meter Bar */}
-      {fit && (
-        <Alert
-          color={fit.state === "good" ? "teal" : "yellow"}
-          variant="light"
-          p="xs"
-          title={`Fit Advisor (${fit.state.replace("_", " ").toUpperCase()})`}
+      {/* Preview (sized by its height budget) + side panel taking the rest of the width */}
+      <div ref={previewRowRef} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}>
+        <div
+          style={{
+            flex: "0 0 auto",
+            width: `min(${isPortrait ? 45 : 62}%, ${Math.round((layout.previewMaxH || 560) * outAspect)}px)`,
+            minWidth: 240,
+          }}
         >
-          <Group justify="space-between" gap="xs">
-            <Text size="xs">{fit.message}</Text>
-            <Group gap={6}>
-              {fit.fixes.map((fix) => (
-                <Button
-                  key={fix.id}
-                  size="compact-xs"
-                  variant="light"
-                  onClick={() =>
-                    runAction(fix.label, async () =>
-                      applySession(await api.applyFitFix(project.project_id, fix.id))
-                    )
-                  }
-                >
-                  {fix.label}
-                </Button>
-              ))}
-            </Group>
-          </Group>
-        </Alert>
-      )}
-
-      {/* Studio Preview + Framing Editor */}
-      <Grid gutter="sm">
-        <Grid.Col span={{ base: 12, md: 7 }}>
-          <WebGLPreview project={project} currentTimeS={currentTimeS} />
-        </Grid.Col>
-        <Grid.Col span={{ base: 12, md: 5 }}>
+          <WebGLPreview
+            project={project}
+            currentTimeS={currentTimeS}
+            maxHeightPx={layout.previewMaxH || undefined}
+            fullscreen={previewFullscreen}
+            onToggleFullscreen={() => void setFullscreen(!previewFullscreen)}
+            overlay={
+              <FullscreenControls
+                currentTimeS={currentTimeS}
+                totalDurS={totalDurS}
+                isPlaying={isPlaying}
+                onPlayingChange={setIsPlaying}
+                onSeek={setCurrentTimeS}
+                onExit={() => void setFullscreen(false)}
+              />
+            }
+          />
+        </div>
+        {/* Wide windows: start/end editor and transitions side by side; narrow: stacked */}
+        <div
+          ref={sidePanelRef}
+          style={{
+            flex: "1 1 340px",
+            minWidth: 340,
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))",
+            gap: 8,
+            alignItems: "start",
+          }}
+        >
           {selectedShot && (
             <FramingEditor
               project={project}
@@ -662,10 +890,11 @@ export const App: React.FC = () => {
               onPrev={() => stepShot(-1)}
               onNext={() => stepShot(1)}
               onOpenEditor={() => setMotionEditorOpen(true)}
+              canvasMaxH={layout.canvasMaxH}
             />
           )}
           {selectedShot && (
-            <div style={{ background: "#161a24", padding: 12, borderRadius: 10, border: "1px solid #262b38", marginTop: 8 }}>
+            <div style={{ background: "#161a24", padding: 12, borderRadius: 10, border: "1px solid #262b38" }}>
               <TransitionPanel
                 project={project}
                 shot={selectedShot}
@@ -688,8 +917,8 @@ export const App: React.FC = () => {
               />
             </div>
           )}
-        </Grid.Col>
-      </Grid>
+        </div>
+      </div>
 
       {/* Photo bin: reorder / add / remove / arrange (each re-cuts the video) */}
       <PhotoBin
@@ -825,5 +1054,6 @@ export const App: React.FC = () => {
         </Stack>
       </Modal>
     </Stack>
+    </div>
   );
 };

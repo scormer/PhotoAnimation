@@ -94,6 +94,18 @@ class DesktopBridge:
         )
         return str(res[0]) if res else None
 
+    def set_fullscreen(self, on: bool) -> bool:
+        """Full-screen preview: WebView2 alone only fills the window, so resize the window too."""
+        win = webview.active_window()
+        if not win:
+            return False
+        if bool(on) != self._fullscreen:
+            win.toggle_fullscreen()
+            self._fullscreen = bool(on)
+        return self._fullscreen
+
+    _fullscreen = False
+
 
 def main() -> None:
     port = _find_free_port()

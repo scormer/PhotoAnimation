@@ -1,5 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as twgl from "twgl.js";
+import { ActionIcon, Tooltip } from "@mantine/core";
+import { Maximize } from "lucide-react";
 import { api } from "../api/client";
 import type { EaseType, ProjectDocument, Shot, TransitionType } from "../types";
 
@@ -52,10 +54,26 @@ function transitionWindow(shot: Shot): [number, number] {
 interface Props {
   project: ProjectDocument;
   currentTimeS: number;
+  /** Height budget in the studio layout (px); the preview keeps its aspect inside it. */
+  maxHeightPx?: number;
+  /** Cover the whole window (the same canvas, so nothing reloads). */
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  /** Controls drawn over the picture in full-screen mode. */
+  overlay?: React.ReactNode;
 }
 
-export const WebGLPreview: React.FC<Props> = ({ project, currentTimeS }) => {
+export const WebGLPreview: React.FC<Props> = ({
+  project,
+  currentTimeS,
+  maxHeightPx,
+  fullscreen = false,
+  onToggleFullscreen,
+  overlay,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Bumped when a photo texture finishes loading, so a paused preview redraws instead of staying black
+  const [texturesLoaded, setTexturesLoaded] = useState(0);
   const glStateRef = useRef<{
     gl: WebGL2RenderingContext;
     programInfo: twgl.ProgramInfo;
@@ -85,6 +103,7 @@ export const WebGLPreview: React.FC<Props> = ({ project, currentTimeS }) => {
         textures: new Map(),
         loading: new Set(),
       };
+      setTexturesLoaded((n) => n + 1); // first draw once the shaders are ready
     });
 
     return () => {
@@ -130,6 +149,7 @@ export const WebGLPreview: React.FC<Props> = ({ project, currentTimeS }) => {
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
           textures.set(key, tex);
           loading.delete(key);
+          setTexturesLoaded((n) => n + 1);
         };
         img.src = api.proxyUrl(project.project_id, assetId);
       }
@@ -211,31 +231,54 @@ export const WebGLPreview: React.FC<Props> = ({ project, currentTimeS }) => {
       u_fade_black: fadeBlack,
     });
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  }, [project, currentTimeS]);
+  }, [project, currentTimeS, fullscreen, texturesLoaded]);
 
   const aspect = project.output.width / Math.max(1, project.output.height);
-  // Backing store: 960 px on the long side, so vertical formats stay sharp without oversizing
-  const canvasW = aspect >= 1 ? 960 : Math.round(960 * aspect);
-  const canvasH = aspect >= 1 ? Math.round(960 / aspect) : 960;
+  // Backing store on the long side: 960 px in the studio, 1920 px full screen (proxies are 2048 px)
+  const longSide = fullscreen ? 1920 : 960;
+  const canvasW = aspect >= 1 ? longSide : Math.round(longSide * aspect);
+  const canvasH = aspect >= 1 ? Math.round(longSide / aspect) : longSide;
+  const maxH = maxHeightPx ? `${Math.round(maxHeightPx)}px` : "68vh";
   return (
     <div
-      style={{
-        // Vertical / square formats: cap the height and centre, instead of filling the column width
-        width: `min(100%, calc(68vh * ${aspect}))`,
-        margin: "0 auto",
-        aspectRatio: `${aspect}`,
-        background: "#05070b",
-        borderRadius: 10,
-        overflow: "hidden",
-        border: "1px solid #262b38",
-      }}
+      style={
+        fullscreen
+          ? { position: "fixed", inset: 0, zIndex: 300, background: "#000" }
+          : {
+              position: "relative",
+              // Fit inside the column width AND the height budget, keeping the output aspect
+              width: `min(100%, calc(${maxH} * ${aspect}))`,
+              margin: "0 auto",
+              aspectRatio: `${aspect}`,
+              background: "#05070b",
+              borderRadius: 10,
+              overflow: "hidden",
+              border: "1px solid #262b38",
+            }
+      }
+      onDoubleClick={onToggleFullscreen}
     >
       <canvas
         ref={canvasRef}
         width={canvasW}
         height={canvasH}
-        style={{ width: "100%", height: "100%", display: "block" }}
+        style={{ width: "100%", height: "100%", display: "block", objectFit: "contain" }}
       />
+      {!fullscreen && onToggleFullscreen && (
+        <Tooltip label="Full screen (F)">
+          <ActionIcon
+            variant="filled"
+            color="dark"
+            size="sm"
+            aria-label="Full screen"
+            style={{ position: "absolute", top: 6, right: 6, opacity: 0.75 }}
+            onClick={onToggleFullscreen}
+          >
+            <Maximize size={14} />
+          </ActionIcon>
+        </Tooltip>
+      )}
+      {fullscreen && overlay}
     </div>
   );
 };

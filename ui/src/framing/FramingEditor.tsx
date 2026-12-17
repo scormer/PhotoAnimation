@@ -15,6 +15,8 @@ interface Props {
   onPrev: () => void;
   onNext: () => void;
   onOpenEditor: () => void;
+  /** Canvas height cap, so the panel isn't taller than the preview beside it. */
+  canvasMaxH?: number;
 }
 
 /** Compact start/end panel in the studio; the full editor is MotionEditorModal. */
@@ -28,6 +30,7 @@ export const FramingEditor: React.FC<Props> = ({
   onPrev,
   onNext,
   onOpenEditor,
+  canvasMaxH = 290,
 }) => {
   const [activeBox, setActiveBox] = useState<BoxKind>("end");
   const asset = project.assets[shot.asset];
@@ -72,6 +75,7 @@ export const FramingEditor: React.FC<Props> = ({
       </Group>
 
       <div
+        data-framing-canvas
         style={{ display: "flex", justifyContent: "center", background: "#0b0e14", borderRadius: 8, padding: 6 }}
         onDoubleClick={onOpenEditor}
       >
@@ -80,7 +84,7 @@ export const FramingEditor: React.FC<Props> = ({
           shot={shot}
           analysis={analysis}
           maxW={460}
-          maxH={290}
+          maxH={canvasMaxH}
           activeBox={activeBox}
           onActiveBoxChange={setActiveBox}
           onCommit={(which, rect) => onUpdateMotion(which === "start" ? { start: rect } : { end: rect })}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionIcon, Badge, Button, Group, Stack, Text, Tooltip } from "@mantine/core";
-import { ZoomIn, ZoomOut } from "lucide-react";
+import { Pause, Play, ZoomIn, ZoomOut } from "lucide-react";
 import { api } from "../api/client";
 import type { ProjectDocument, Shot } from "../types";
 import {
@@ -435,6 +435,17 @@ export const StudioTimeline: React.FC<Props> = ({
       <audio ref={audioRef} src={audioUrl} preload="auto" />
       <Group justify="space-between" wrap="nowrap">
         <Group gap="xs">
+          {/* Play/pause right next to the playhead, so seeking here never needs a scroll to the toolbar */}
+          <Tooltip label={isPlaying ? "Pause (Space)" : "Play from the playhead (Space)"}>
+            <ActionIcon
+              size="sm"
+              variant="filled"
+              aria-label={isPlaying ? "Pause" : "Play"}
+              onClick={() => onPlayingChange(!isPlaying)}
+            >
+              {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+            </ActionIcon>
+          </Tooltip>
           <Text fw={600} size="xs" tt="uppercase" c="dimmed">
             Music Timeline
           </Text>
