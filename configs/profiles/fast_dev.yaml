@@ -1,0 +1,82 @@
+profile: fast_dev
+licence_profile: permissive
+device: cpu
+
+music:
+  decoder:
+    provider: ffmpeg_canonical_wav
+    sample_rate: 48000
+    channels: 2
+    auto_trim_lufs: -45.0
+    pre_roll_s: 0.15
+  beat_tracker:
+    chain:
+      - provider: librosa_plp
+  section_segmenter:
+    provider: repetition_chorus
+    min_section_s: 8.0
+    n_clusters: 4
+  intensity_model:
+    provider: two_level_lra
+    lambda_global: 0.50
+    lra_floor: 3.0
+    lra_span: 6.0
+  clarity_gate:
+    provider: peak_ibi_stability
+    flow_threshold: 0.35
+    ambient_onset_floor: 0.15
+
+vision:
+  face_detector:
+    chain:
+      - provider: opencv_yunet
+        min_conf: 0.65
+        bg_face_area_ratio: 0.012
+      - provider: opencv_haar_fallback
+  saliency_detector:
+    chain:
+      - provider: opencv_spectral_residual
+  object_detector:
+    provider: "null"
+  vlm_grounder:
+    provider: "null"
+  quality_scorer:
+    provider: cv_quality_v1
+
+planner:
+  fit_advisor:
+    provider: integral_dstar
+    d_min_s: 0.5
+    d_max_s: 10.0
+  cut_planner:
+    provider: dp_beat_hierarchy
+    alpha_duration: 1.0
+    beta_beat_strength: 0.6
+    gamma_section_crossing: 2.0
+    rhythm_smoothing: section_dstar
+  framing_planner:
+    provider: archetype_rule_v1
+    max_zoom_normal: 2.4
+    max_zoom_dramatic: 3.0
+    upscale_tolerance: 1.15
+    allow_soft_zoom: false
+  transition_planner:
+    provider: loudness_adaptive
+
+output:
+  renderer:
+    provider: moderngl_glsl
+    supersample: 1
+    motion_extend_into_handles: clamp
+  encoder:
+    chain:
+      - provider: ffmpeg_nvenc
+        codec: h264_nvenc
+        cq: 22
+        preset: p3
+      - provider: ffmpeg_x264
+        codec: libx264
+        crf: 22
+        preset: veryfast
+  nle_exporter:
+    provider: fcpxml_a1_pan_rect

@@ -1,0 +1,43 @@
+# --- documents / analysis / samples (kept local only)
+/prd.md
+/tech-stack.md
+/implementation_plan.md
+/implementation_plan.html
+/docs/
+/CLAUDE.md
+/spikes/
+/SampleImages/
+
+# --- generated output
+/engine/output/
+*.beatframe/
+*.mp4
+*.fcpxml
+
+# --- model weights (downloaded on demand from models/manifest.json)
+/models/*
+!/models/manifest.json
+*.onnx
+*.ckpt
+*.pt
+
+# --- Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+
+# --- Node / UI build
+node_modules/
+/ui/dist/
+*.tsbuildinfo
+
+# --- OS / editor / local settings
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/settings.local.json
+.env

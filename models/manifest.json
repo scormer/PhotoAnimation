@@ -1,0 +1,41 @@
+{
+  "schema": "beatframe.models/1.0",
+  "models": {
+    "opencv_yunet": {
+      "filename": "face_detection_yunet_2023mar.onnx",
+      "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+      "size_bytes": 232589,
+      "licence": "MIT",
+      "tier": "lite",
+      "slot": "face_detector"
+    },
+    "beat_this_final0": {
+      "filename": "beat_this_final0.ckpt",
+      "url": "https://cloud.cp.jku.at/index.php/s/7ik4RrBKTS273gp/download?path=%2F&files=final0.ckpt",
+      "sha256": null,
+      "size_bytes": 80000000,
+      "licence": "MIT",
+      "tier": "full",
+      "slot": "beat_tracker"
+    },
+    "beat_this_small0": {
+      "filename": "beat_this_small0.ckpt",
+      "url": "https://cloud.cp.jku.at/index.php/s/7ik4RrBKTS273gp/download?path=%2F&files=small0.ckpt",
+      "sha256": null,
+      "size_bytes": 8500000,
+      "licence": "MIT",
+      "tier": "lite",
+      "slot": "beat_tracker"
+    },
+    "birefnet_lite": {
+      "filename": "BiRefNet_lite-general-2K-epoch_232.onnx",
+      "url": "https://huggingface.co/ZhengPeng7/BiRefNet_lite/resolve/main/model.safetensors",
+      "sha256": null,
+      "size_bytes": 180000000,
+      "licence": "MIT",
+      "tier": "full",
+      "slot": "saliency_detector"
+    }
+  }
+}
