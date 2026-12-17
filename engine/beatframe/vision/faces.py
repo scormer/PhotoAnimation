@@ -88,19 +88,35 @@ class OpenCvYuNetFaceDetector:
         )
         if self.model_path is None or not self.model_path.exists():
             raise RuntimeError("YuNet ONNX weights not locally available and download failed")
+        self._detector: cv2.FaceDetectorYN | None = None
+
+    def _get_detector(self, size: tuple[int, int]) -> cv2.FaceDetectorYN:
+        """Load the network once and reuse it; only the input size changes per photo."""
+        if self._detector is None:
+            # OpenCV 5's new DNN graph engine logs a harmless "Targets are not supported"
+            # warning when the detector sets its (CPU) target; keep it out of the console.
+            logging = cv2.utils.logging
+            previous = logging.getLogLevel()
+            logging.setLogLevel(logging.LOG_LEVEL_ERROR)
+            try:
+                self._detector = cv2.FaceDetectorYN.create(
+                    str(self.model_path),
+                    "",
+                    size,
+                    score_threshold=self.min_conf,
+                    nms_threshold=0.3,
+                    top_k=50,
+                )
+            finally:
+                logging.setLogLevel(previous)
+        else:
+            self._detector.setInputSize(size)
+        return self._detector
 
     def detect(self, bgr: np.ndarray) -> list[FaceDetection]:
         small, _ = _resize_for_inference(bgr, max_edge=960)
         sh, sw = small.shape[:2]
-        detector = cv2.FaceDetectorYN.create(
-            str(self.model_path),
-            "",
-            (sw, sh),
-            score_threshold=self.min_conf,
-            nms_threshold=0.3,
-            top_k=50,
-        )
-        _, raw = detector.detect(small)
+        _, raw = self._get_detector((sw, sh)).detect(small)
         if raw is None or len(raw) == 0:
             return []
 

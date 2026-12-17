@@ -79,6 +79,8 @@ class CreateProjectRequest(BaseModel):
     output: OutputSpec = Field(default_factory=OutputSpec)
     style: StyleConfig = Field(default_factory=StyleConfig)
     sort_by_exif: bool = True
+    #: Client-chosen id; progress can be read at GET /api/progress/{progress_id} meanwhile.
+    progress_id: str | None = None
 
 
 class ReplanRequest(BaseModel):
@@ -130,6 +132,7 @@ class ScanPhotosRequest(BaseModel):
 class AddPhotosRequest(BaseModel):
     paths: list[str]
     insert_at: int | None = None
+    progress_id: str | None = None
 
 
 class AssetIdsRequest(BaseModel):
@@ -182,6 +185,18 @@ def create_app(
     warm_up_in_background()
     sessions: dict[str, ProjectSession] = {}
     jobs: dict[str, JobStatus] = {}
+    #: Progress of long synchronous requests (create project, add photos), by client id.
+    progress: dict[str, dict[str, Any]] = {}
+
+    def _progress_reporter(progress_id: str | None) -> Any:
+        if not progress_id:
+            return None
+
+        def report(message: str, fraction: float) -> None:
+            progress[progress_id] = {"message": message, "fraction": round(fraction, 4)}
+
+        return report
+
     ws_subscribers: dict[str, list[WebSocket]] = {}
     import tempfile
 
@@ -315,6 +330,11 @@ def create_app(
         sessions[pid] = sess
         return {**_session_payload(sess), "warnings": warnings}
 
+    @api.get("/api/progress/{progress_id}")
+    def get_progress(progress_id: str) -> dict[str, Any]:
+        """Latest progress of a running create/add-photos request (nulls if not started yet)."""
+        return progress.get(progress_id, {"message": None, "fraction": None})
+
     @api.get("/api/health")
     def health() -> dict[str, Any]:
         return {
@@ -355,9 +375,12 @@ def create_app(
                 output=req.output,
                 style=req.style,
                 sort_by_exif=req.sort_by_exif,
+                progress_cb=_progress_reporter(req.progress_id),
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            progress.pop(req.progress_id or "", None)
 
         pid = uuid.uuid4().hex[:10]
         project.project_id = pid
@@ -708,9 +731,16 @@ def create_app(
         sess = _session_or_404(project_id)
         before = sess.project.model_copy(deep=True)
         engine = BeatFrameEngine(sess.config)
-        new_ids = engine.add_photos(
-            sess.project, sess.analyses, [Path(p) for p in req.paths], insert_at=req.insert_at
-        )
+        try:
+            new_ids = engine.add_photos(
+                sess.project,
+                sess.analyses,
+                [Path(p) for p in req.paths],
+                insert_at=req.insert_at,
+                progress_cb=_progress_reporter(req.progress_id),
+            )
+        finally:
+            progress.pop(req.progress_id or "", None)
         if not new_ids:
             raise HTTPException(status_code=400, detail="No new readable photos found.")
         sess.history.record(f"Add {len(new_ids)} photo(s)", before, sess.project)

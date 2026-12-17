@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -236,12 +237,16 @@ class ImageAnalyzer:
         *,
         use_cache: bool = True,
         dup_hamming_threshold: int = 8,
+        progress_cb: Callable[[int, int], None] | None = None,
     ) -> dict[str, ImageAnalysis]:
+        """Analyze photos in order; ``progress_cb(done, total)`` is called after each one."""
         results: dict[str, ImageAnalysis] = {}
         seen_hashes: list[tuple[str, str, float]] = []  # (asset_id, phash, overall)
 
-        for asset in assets:
+        for n, asset in enumerate(assets, start=1):
             ana = self.analyze_asset(asset, use_cache=use_cache)
+            if progress_cb:
+                progress_cb(n, len(assets))
             ph = ana.quality.perceptual_hash
             for prev_id, prev_hash, prev_q in seen_hashes:
                 if _hamming_hex(ph, prev_hash) <= dup_hamming_threshold:

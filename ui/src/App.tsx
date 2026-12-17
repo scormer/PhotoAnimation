@@ -90,6 +90,7 @@ export const App: React.FC = () => {
   const [resolveMode, setResolveMode] = useState("fcpxml_a1_pan_rect");
   const [exportStatus, setExportStatus] = useState<{ progress: number; message: string } | null>(null);
   const [openWarnings, setOpenWarnings] = useState<string[]>([]);
+  const [busyProgress, setBusyProgress] = useState<number | null>(null);
 
   useEffect(() => {
     api.registry().then(setRegistry).catch((err) => setError(String(err)));
@@ -104,6 +105,37 @@ export const App: React.FC = () => {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(null);
+    }
+  };
+
+  /**
+   * Run a long engine request while polling its progress (e.g. "Analyzing photo 12 of 80")
+   * into the busy overlay. The request receives the progress id to pass to the server.
+   */
+  const withProgress = async <T,>(call: (progressId: string) => Promise<T>): Promise<T> => {
+    const progressId =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `p${Date.now()}${Math.random().toString(36).slice(2)}`;
+    let polling = false;
+    const timer = window.setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const p = await api.progress(progressId);
+        if (p.message) setLoading(p.message);
+        if (p.fraction != null) setBusyProgress(p.fraction);
+      } catch {
+        // progress is best-effort; the request itself reports errors
+      } finally {
+        polling = false;
+      }
+    }, 500);
+    try {
+      return await call(progressId);
+    } finally {
+      window.clearInterval(timer);
+      setBusyProgress(null);
     }
   };
 
@@ -175,14 +207,17 @@ export const App: React.FC = () => {
     aspect: string;
   }) =>
     runAction(`Analyzing the song and ${args.photos.length} photos, planning the beat-synced timeline...`, async () => {
-      const payload = await api.createProject({
-        name: "My BeatFrame Video",
-        photo_paths: args.photos,
-        audio_path: args.audio,
-        profile: args.profile,
-        sort_by_exif: args.sortByDate,
-        output: outputSpecFor(args.aspect),
-      });
+      const payload = await withProgress((progressId) =>
+        api.createProject({
+          name: "My BeatFrame Video",
+          photo_paths: args.photos,
+          audio_path: args.audio,
+          profile: args.profile,
+          sort_by_exif: args.sortByDate,
+          output: outputSpecFor(args.aspect),
+          progress_id: progressId,
+        })
+      );
       applySession(payload);
     });
 
@@ -259,7 +294,7 @@ export const App: React.FC = () => {
           onDemo={handleLaunchDemo}
           onOpen={handleOpen}
         />
-        <BusyOverlay message={loadingMessage} />
+        <BusyOverlay message={loadingMessage} progress={busyProgress} />
       </>
     );
   }
@@ -328,7 +363,7 @@ export const App: React.FC = () => {
       ),
     add: (paths: string[], insertAt?: number) =>
       runAction("Adding photos: analyzing faces & framing, re-cutting...", async () =>
-        keepPhoto(() => api.addPhotos(pid, paths, insertAt))
+        keepPhoto(() => withProgress((progressId) => api.addPhotos(pid, paths, insertAt, progressId)))
       ),
     arrange: (by: "date" | "filename" | "shuffle") =>
       runAction("Arranging photos and re-cutting...", async () =>
@@ -745,7 +780,7 @@ export const App: React.FC = () => {
         }}
       />
 
-      <BusyOverlay message={loadingMessage} />
+      <BusyOverlay message={loadingMessage} progress={busyProgress} />
 
       {/* Export Modal */}
       <Modal opened={exportOpen} onClose={() => setExportOpen(false)} title="Export Video / DaVinci Resolve">

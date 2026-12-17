@@ -129,7 +129,14 @@ class BeatThisTracker:
         dev = "cuda" if (self.device != "cpu" and torch.cuda.is_available()) else "cpu"
         # Explicitly disable DBN so madmom (CC BY-NC-SA models) is never invoked (PRD §8.1)
         predictor = File2Beats(checkpoint_path=self.checkpoint, device=dev, dbn=False)
-        beats, downbeats = predictor(str(wav_path))
+        try:
+            beats, downbeats = predictor(str(wav_path))
+        finally:
+            # The model is rebuilt per song; give its GPU memory back so photo analysis, the
+            # preview and the MP4 export don't compete with PyTorch's idle cache.
+            del predictor
+            if dev == "cuda":
+                torch.cuda.empty_cache()
         beat_times = np.asarray(beats, dtype=np.float64)
         downbeat_times = np.asarray(downbeats, dtype=np.float64)
 

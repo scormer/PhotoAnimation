@@ -32,6 +32,20 @@ from beatframe.schema.vision import ImageAnalysis
 from beatframe.vision.analyzer import ImageAnalyzer
 
 
+def _photo_progress(
+    progress_cb: Callable[[str, float], None] | None, start: float, end: float
+) -> Callable[[int, int], None] | None:
+    """Map per-photo progress (done, total) onto a slice of an overall progress bar."""
+    if progress_cb is None:
+        return None
+    cb = progress_cb
+
+    def report(done: int, total: int) -> None:
+        cb(f"Analyzing photo {done} of {total}...", start + (end - start) * done / max(total, 1))
+
+    return report
+
+
 class BeatFrameEngine:
     """High-level headless orchestrator for analysis, planning, rendering, and NLE export."""
 
@@ -76,7 +90,9 @@ class BeatFrameEngine:
         if progress_cb:
             progress_cb("Analyzing photo faces, saliency & quality...", 0.65)
         img_analyzer = ImageAnalyzer(self.config, self.cache)
-        analyses = img_analyzer.analyze_batch(assets_list)
+        analyses = img_analyzer.analyze_batch(
+            assets_list, progress_cb=_photo_progress(progress_cb, 0.65, 0.85)
+        )
 
         track_ref = MusicTrackRef(
             asset="a1",
@@ -375,6 +391,7 @@ class BeatFrameEngine:
         inputs: list[Path],
         *,
         insert_at: int | None = None,
+        progress_cb: Callable[[str, float], None] | None = None,
     ) -> list[str]:
         """Ingest files/folders, skip photos already in the project, insert them, re-plan.
 
@@ -395,7 +412,11 @@ class BeatFrameEngine:
         pos = len(project.asset_order) if insert_at is None else max(0, insert_at)
         project.asset_order[pos:pos] = new_ids
         if new_ids:
-            analyses.update(self.reload_analyses(project))
+            analyses.update(
+                self.reload_analyses(project, progress_cb=_photo_progress(progress_cb, 0.1, 0.9))
+            )
+            if progress_cb:
+                progress_cb("Re-cutting the video...", 0.92)
             self.plan_project(project, analyses)
         return new_ids
 
@@ -448,7 +469,11 @@ class BeatFrameEngine:
         project.asset_order = ids
         self.plan_project(project, analyses)
 
-    def reload_analyses(self, project: ProjectDocument) -> dict[str, ImageAnalysis]:
+    def reload_analyses(
+        self,
+        project: ProjectDocument,
+        progress_cb: Callable[[int, int], None] | None = None,
+    ) -> dict[str, ImageAnalysis]:
         img_analyzer = ImageAnalyzer(self.config, self.cache)
         ordered = [project.assets[aid] for aid in project.asset_order if aid in project.assets]
-        return img_analyzer.analyze_batch(ordered, use_cache=True)
+        return img_analyzer.analyze_batch(ordered, use_cache=True, progress_cb=progress_cb)

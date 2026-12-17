@@ -50,6 +50,7 @@ export const api = {
     output?: { aspect: string; width: number; height: number; fps: [number, number] };
     style?: { pace: PaceMode; movement: MovementStyle; transitions: TransitionStyle; seed: number };
     sort_by_exif?: boolean;
+    progress_id?: string;
   }) =>
     jsonFetch<SessionPayload>("/api/projects", {
       method: "POST",
@@ -157,11 +158,17 @@ export const api = {
     ),
 
   // ---- photo bin (each call re-plans the whole timeline on the server)
-  addPhotos: (projectId: string, paths: string[], insertAt?: number) =>
+  addPhotos: (projectId: string, paths: string[], insertAt?: number, progressId?: string) =>
     jsonFetch<SessionPayload>(`/api/projects/${projectId}/assets/add`, {
       method: "POST",
-      body: JSON.stringify({ paths, insert_at: insertAt ?? null }),
+      body: JSON.stringify({ paths, insert_at: insertAt ?? null, progress_id: progressId ?? null }),
     }),
+
+  /** Progress of a running createProject / addPhotos call started with the same progress id. */
+  progress: (progressId: string) =>
+    jsonFetch<{ message: string | null; fraction: number | null }>(
+      `/api/progress/${encodeURIComponent(progressId)}`
+    ),
 
   removePhotos: (projectId: string, assetIds: string[]) =>
     jsonFetch<SessionPayload>(`/api/projects/${projectId}/assets/remove`, {

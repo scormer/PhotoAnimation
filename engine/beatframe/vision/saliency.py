@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import cv2
 import numpy as np
 
@@ -10,6 +12,8 @@ from beatframe.core.registry import registry
 from beatframe.providers.onnx_runtime import OnnxRuntimeProvider
 from beatframe.schema.vision import BBox, DeadSpaceBands, SaliencyInfo
 from beatframe.vision.protocols import SaliencyResult
+
+log = logging.getLogger(__name__)
 
 
 def compute_dead_space_bands(bgr: np.ndarray) -> DeadSpaceBands:
@@ -102,13 +106,41 @@ def _check_birefnet() -> tuple[bool, str]:
     tags=("neural", "saliency", "onnx"),
 )
 class BiRefNetLiteSaliencyDetector:
-    def __init__(self, input_size: int = 512, device: str = "auto") -> None:
-        self.input_size = int(input_size)
+    def __init__(self, input_size: int = 1024, device: str = "auto") -> None:
         path = ModelManager().get_local_path("birefnet_lite")
         if path is None or not path.exists():
             raise RuntimeError("BiRefNet-lite ONNX weights not found")
+        self._path = path
         self.session = OnnxRuntimeProvider.create_session(path, device=device)
-        self.input_name = self.session.get_inputs()[0].name
+        inp = self.session.get_inputs()[0]
+        self.input_name = inp.name
+        # The published ONNX export has a fixed 1024x1024 input; any other size is rejected.
+        fixed = inp.shape[-1] if isinstance(inp.shape[-1], int) else None
+        if fixed and int(input_size) != fixed:
+            log.info(
+                "BiRefNet ONNX input is fixed at %d px; ignoring input_size=%s", fixed, input_size
+            )
+        self.input_size = int(fixed or input_size)
+        self._run_opts = self._run_options_for(self.session)
+
+    @staticmethod
+    def _run_options_for(session: object) -> object | None:
+        if OnnxRuntimeProvider.uses_gpu(session):
+            return OnnxRuntimeProvider.release_gpu_memory_run_options()
+        return None
+
+    def _run(self, inp: np.ndarray) -> np.ndarray:
+        try:
+            return self.session.run(None, {self.input_name: inp}, self._run_opts)[0]
+        except Exception as exc:
+            if not OnnxRuntimeProvider.uses_gpu(self.session):
+                raise
+            # e.g. out of GPU memory on a small card or with other GPU apps open: finish the
+            # remaining photos on the CPU (same model, same result, just slower).
+            log.warning("BiRefNet failed on the GPU (%s); continuing on the CPU", exc)
+            self.session = OnnxRuntimeProvider.create_session(self._path, device="cpu")
+            self._run_opts = None
+            return self.session.run(None, {self.input_name: inp})[0]
 
     def detect(self, bgr: np.ndarray) -> SaliencyResult:
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -116,7 +148,7 @@ class BiRefNetLiteSaliencyDetector:
         mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
         std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
         inp = ((resized - mean) / std).transpose(2, 0, 1)[None, ...]
-        out = self.session.run(None, {self.input_name: inp})[0]
+        out = self._run(inp)
         sal = np.squeeze(out)
         sal = 1.0 / (1.0 + np.exp(-np.clip(sal, -20.0, 20.0)))
         sal_small = cv2.resize(sal.astype(np.float32), (128, 128))
