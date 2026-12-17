@@ -13,7 +13,7 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core";
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Lock, Sparkles } from "lucide-react";
+import { ArrowLeftRight, ChevronLeft, ChevronRight, CircleHelp, Lock, Sparkles } from "lucide-react";
 import { api } from "../api/client";
 import type { EaseType, ImageAnalysis, ProjectDocument, Shot } from "../types";
 import { type BoxKind, FramingCanvas } from "./FramingCanvas";
@@ -266,9 +266,15 @@ export const MotionEditorModal: React.FC<Props> = ({
         </Group>
 
         <Group justify="space-between">
-          <Text size="xs" c="dimmed">
-            ← / → previous / next photo · drag a box to move it, drag its corners to resize · S / E switch box
-          </Text>
+          <Tooltip
+            multiline
+            maw={360}
+            label="← / → previous / next photo · drag a box to move it, drag its corners to resize · S / E switch box"
+          >
+            <ActionIcon variant="subtle" color="gray" aria-label="Editor tips">
+              <CircleHelp size={16} />
+            </ActionIcon>
+          </Tooltip>
           <Group gap="xs">
             <Button variant="default" leftSection={<ChevronLeft size={14} />} onClick={() => go(-1)}>
               Previous

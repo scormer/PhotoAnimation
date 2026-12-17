@@ -75,9 +75,6 @@ export const PhotoBin: React.FC<Props> = ({
               {selected.size} selected
             </Badge>
           )}
-          <Text size="xs" c="dimmed">
-            Drag to reorder · Del removes · double-click edits framing
-          </Text>
         </Group>
         <Group gap={6}>
           {desktop && (

@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Badge,
+  Collapse,
   Group,
   Menu,
   Modal,
@@ -16,6 +17,7 @@ import {
 } from "@mantine/core";
 import {
   ChevronDown,
+  CircleHelp,
   Download,
   FilePlus2,
   FolderOpen,
@@ -34,6 +36,7 @@ import {
 } from "lucide-react";
 import { api } from "./api/client";
 import { BusyOverlay } from "./common/BusyOverlay";
+import { HelpTips } from "./common/HelpTips";
 import { ImportScreen } from "./media/ImportScreen";
 import { PhotoBin } from "./media/PhotoBin";
 import { fmtTime, MusicTrimModal } from "./music/MusicTrimModal";
@@ -99,6 +102,7 @@ export const App: React.FC = () => {
   const [openWarnings, setOpenWarnings] = useState<string[]>([]);
   const [busyProgress, setBusyProgress] = useState<number | null>(null);
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [railOpen, setRailOpenState] = useState(() => localStorage.getItem("beatframe.rail") !== "closed");
   const setRailOpen = (open: boolean) => {
     setRailOpenState(open);
@@ -637,6 +641,25 @@ export const App: React.FC = () => {
           ))}
         </Stack>
       )}
+      <div style={{ borderTop: "1px solid #262b38", paddingTop: 8 }}>
+        <Button
+          size="xs"
+          variant="subtle"
+          color="gray"
+          fullWidth
+          justify="space-between"
+          leftSection={<CircleHelp size={14} />}
+          rightSection={<ChevronDown size={13} style={{ transform: helpOpen ? "rotate(180deg)" : undefined }} />}
+          onClick={() => setHelpOpen(!helpOpen)}
+        >
+          Tips & shortcuts
+        </Button>
+        <Collapse in={helpOpen}>
+          <div style={{ padding: "8px 4px 4px" }}>
+            <HelpTips />
+          </div>
+        </Collapse>
+      </div>
     </Stack>
   ) : (
     <Stack gap="xs" align="center">
@@ -677,6 +700,19 @@ export const App: React.FC = () => {
           </ActionIcon>
         </Tooltip>
       )}
+      <Tooltip label="Tips & shortcuts" position="right">
+        <ActionIcon
+          variant="subtle"
+          color="gray"
+          aria-label="Tips & shortcuts"
+          onClick={() => {
+            setHelpOpen(true);
+            setRailOpen(true);
+          }}
+        >
+          <CircleHelp size={15} />
+        </ActionIcon>
+      </Tooltip>
     </Stack>
   );
 

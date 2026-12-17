@@ -464,9 +464,6 @@ export const StudioTimeline: React.FC<Props> = ({
           )}
         </Group>
         <Group gap={6} wrap="nowrap">
-          <Text size="xs" c="dimmed" visibleFrom="lg">
-            Wheel = zoom · Shift+wheel = scroll · drag ◆ to move a cut (snaps to beats; Alt = free)
-          </Text>
           <Tooltip label="Zoom out (−)">
             <ActionIcon size="sm" variant="light" disabled={zoom <= 1.001} onClick={() => zoomButton(1 / ZOOM_STEP)}>
               <ZoomOut size={14} />

@@ -106,9 +106,6 @@ export const FramingEditor: React.FC<Props> = ({
           Open editor
         </Button>
       </Group>
-      <Text size="xs" c="dimmed">
-        <span style={{ color: "#22c55e" }}>■ Start</span> · <span style={{ color: "#ef4444" }}>■ End</span> · double-click for the full editor
-      </Text>
     </Stack>
   );
 };
