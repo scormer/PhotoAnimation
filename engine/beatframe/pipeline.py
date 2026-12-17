@@ -298,7 +298,21 @@ class BeatFrameEngine:
         rend_res = registry.resolve_from_config(self.config, "output", "renderer")
         enc_res = registry.resolve_from_config(self.config, "output", "encoder")
         frames = rend_res.instance.iter_project_frames(project, use_proxies=use_proxies)
-        return enc_res.instance.encode_project(project, frames, out_path, progress_cb=progress_cb)
+        try:
+            return enc_res.instance.encode_project(
+                project, frames, out_path, progress_cb=progress_cb
+            )
+        except RuntimeError:
+            if enc_res.spec.name == "ffmpeg_x264":
+                raise
+            # A GPU encoder that passed its test encode can still fail on a long job (driver
+            # reset, session limit): render again and encode on the CPU instead.
+            from beatframe.render.encoder import FfmpegX264Encoder
+
+            frames = rend_res.instance.iter_project_frames(project, use_proxies=use_proxies)
+            return FfmpegX264Encoder().encode_project(
+                project, frames, out_path, progress_cb=progress_cb
+            )
 
     def export_nle(
         self,

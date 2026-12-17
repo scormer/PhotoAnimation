@@ -10,7 +10,7 @@ interface StudioState {
   isPlaying: boolean;
   canUndo: boolean;
   canRedo: boolean;
-  /** Project folder on disk (null = never saved). */
+  /** Project file on disk (null = never saved). */
   bundlePath: string | null;
   /** Unsaved edits since the last save/open. */
   dirty: boolean;

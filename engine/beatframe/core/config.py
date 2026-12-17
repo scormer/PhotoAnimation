@@ -211,17 +211,33 @@ def apply_overrides(data: dict[str, Any], overrides: list[str] | dict[str, Any])
     return data
 
 
+#: Virtual profile: resolves to full_gpu or lite_cpu from the detected hardware (core/hardware.py).
+AUTO_PROFILE = "auto"
+
+
 def list_profiles() -> list[str]:
     if not PROFILES_DIR.exists():
-        return ["full_gpu", "lite_cpu", "fast_dev"]
-    return sorted(p.stem for p in PROFILES_DIR.glob("*.yaml"))
+        return [AUTO_PROFILE, "full_gpu", "lite_cpu", "fast_dev"]
+    return [AUTO_PROFILE, *sorted(p.stem for p in PROFILES_DIR.glob("*.yaml"))]
+
+
+def resolve_profile_name(profile: str | Path) -> str | Path:
+    if str(profile) == AUTO_PROFILE:
+        from beatframe.core.hardware import recommended_profile
+
+        return recommended_profile()[0]
+    return profile
 
 
 def load_pipeline_config(
-    profile: str | Path = "full_gpu",
+    profile: str | Path = AUTO_PROFILE,
     overrides: list[str] | dict[str, Any] | None = None,
 ) -> PipelineConfig:
-    """Load a named profile from configs/profiles/ or a custom YAML/JSON file with overrides."""
+    """Load a named profile from configs/profiles/ or a custom YAML/JSON file with overrides.
+
+    ``auto`` picks full_gpu when the AI models can run on a GPU, lite_cpu otherwise.
+    """
+    profile = resolve_profile_name(profile)
     path = Path(profile)
     if not path.exists():
         candidate = PROFILES_DIR / f"{profile}.yaml"

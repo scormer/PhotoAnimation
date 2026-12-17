@@ -26,6 +26,7 @@ from beatframe.core.commands import (
     update_shot_transition,
 )
 from beatframe.core.config import PipelineConfig, list_profiles, load_pipeline_config
+from beatframe.core.hardware import detect_hardware, warm_up_in_background
 from beatframe.core.model_manager import ModelManager
 from beatframe.core.project_bundle import (
     BundleError,
@@ -73,7 +74,7 @@ class CreateProjectRequest(BaseModel):
     name: str = "BeatFrame Project"
     photo_paths: list[str]
     audio_path: str
-    profile: str = "full_gpu"
+    profile: str = "auto"
     overrides: dict[str, Any] = Field(default_factory=dict)
     output: OutputSpec = Field(default_factory=OutputSpec)
     style: StyleConfig = Field(default_factory=StyleConfig)
@@ -178,6 +179,7 @@ def create_app(
         allow_headers=["*"],
     )
 
+    warm_up_in_background()
     sessions: dict[str, ProjectSession] = {}
     jobs: dict[str, JobStatus] = {}
     ws_subscribers: dict[str, list[WebSocket]] = {}
@@ -228,7 +230,7 @@ def create_app(
 
     @api.post("/api/projects/{project_id}/save")
     def save_project(project_id: str, req: BundlePathRequest | None = None) -> dict[str, Any]:
-        """Save the session as a ``.beatframe`` folder. No body / empty path = save in place."""
+        """Save the session as one ``.beatframe`` file. No body / empty path = save in place."""
         sess = sessions.get(project_id)
         if not sess:
             raise HTTPException(status_code=404, detail="Project not found")
@@ -248,7 +250,7 @@ def create_app(
 
     @api.post("/api/projects/open")
     def open_project(req: BundlePathRequest) -> dict[str, Any]:
-        """Open a saved ``.beatframe`` folder exactly as saved (no re-plan, no re-analysis)."""
+        """Open a ``.beatframe`` project file as saved (no re-plan, no re-analysis)."""
         try:
             loaded = load_bundle(req.path)
         except (BundleError, OSError, ValueError) as exc:
@@ -320,6 +322,7 @@ def create_app(
             "version": "0.1.0",
             "torch": TorchRuntimeProvider.device_info(),
             "profiles": list_profiles(),
+            "hardware": detect_hardware(),
         }
 
     @api.get("/api/registry")

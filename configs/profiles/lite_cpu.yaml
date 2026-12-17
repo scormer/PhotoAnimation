@@ -72,6 +72,16 @@ output:
     motion_extend_into_handles: clamp
   encoder:
     chain:
+      - provider: ffmpeg_nvenc
+        codec: h264_nvenc
+        cq: 20
+        preset: p4
+      - provider: ffmpeg_amf
+        qp: 20
+        preset: balanced
+      - provider: ffmpeg_qsv
+        quality: 20
+        preset: fast
       - provider: ffmpeg_x264
         codec: libx264
         crf: 20

@@ -1,25 +1,30 @@
-"""Project bundle: save / open a whole editing session as a ``<Name>.beatframe`` folder.
+"""Project file: save / open a whole editing session as one ``<Name>.beatframe`` file.
 
-Layout (format ``beatframe.bundle/1``)::
+A ``.beatframe`` file is a zip archive (format ``beatframe.bundle/1``)::
 
-    MyTrip.beatframe/
-      bundle.json        manifest: format, save time, media paths (absolute + relative to bundle)
+    MyTrip.beatframe  (zip)
+      bundle.json        manifest: format, save time, media paths (absolute + relative to the
+                         folder holding the project file)
       project.json       ProjectDocument: timeline, locked edits, style, song range, music_map,
                          fit report, pipeline_config (the session's live engine config)
       analyses.json      {asset_id: ImageAnalysis}: faces / saliency / quality / VLM results
       history.json.xz    undo/redo stack (deduplicated snapshots, LZMA-compressed)
 
 Media (photos, song) is referenced, not copied. On open, a path that no longer exists is looked
-up relative to the bundle (so a folder moved together with its photos still opens), and anything
-still missing is reported back rather than failing the open.
+up relative to the project file (so a folder moved together with its photos still opens), and
+anything still missing is reported back rather than failing the open.
+
+Projects saved by earlier builds as a ``.beatframe`` *folder* with the same files still open.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
+import io
 import json
 import lzma
 import os
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -58,17 +63,48 @@ class LoadedBundle:
 
 
 def normalize_bundle_path(path: str | Path) -> Path:
-    """Accept a bundle folder, a file inside it (e.g. project.json), or a bare name to save to."""
+    """Path of the project file: adds ``.beatframe`` to a bare name. A legacy bundle folder (or a
+    file inside one, e.g. its project.json) resolves to that folder.
+    """
     p = Path(path).expanduser()
-    if p.is_file() or p.name in (PROJECT_FILE, MANIFEST):
+    if p.name in (PROJECT_FILE, MANIFEST) and p.parent.suffix.lower() == BUNDLE_SUFFIX:
         p = p.parent
-    if p.suffix.lower() != BUNDLE_SUFFIX and not (p / PROJECT_FILE).exists():
+    if p.suffix.lower() != BUNDLE_SUFFIX and not _is_legacy_folder(p):
         p = p.with_name(p.name + BUNDLE_SUFFIX)
     return p.resolve()
 
 
+def _is_legacy_folder(path: Path) -> bool:
+    return path.is_dir() and (path / PROJECT_FILE).is_file()
+
+
+def _is_project_zip(path: Path) -> bool:
+    if not path.is_file() or not zipfile.is_zipfile(path):
+        return False
+    with zipfile.ZipFile(path) as zf:
+        return PROJECT_FILE in zf.namelist()
+
+
 def is_bundle(path: Path) -> bool:
-    return (path / PROJECT_FILE).is_file()
+    return _is_project_zip(path) or _is_legacy_folder(path)
+
+
+def _media_base(bundle: Path) -> Path:
+    """Relative media paths are stored against the folder that holds the project file."""
+    return bundle if bundle.is_dir() else bundle.parent
+
+
+def _read_members(bundle: Path) -> dict[str, bytes]:
+    """Unzip the project file (or read a legacy folder) into {member name: bytes}."""
+    names = (MANIFEST, PROJECT_FILE, ANALYSES_FILE, HISTORY_FILE)
+    if bundle.is_dir():
+        return {n: (bundle / n).read_bytes() for n in names if (bundle / n).is_file()}
+    try:
+        with zipfile.ZipFile(bundle) as zf:
+            present = set(zf.namelist())
+            return {n: zf.read(n) for n in names if n in present}
+    except zipfile.BadZipFile as exc:
+        raise BundleError(f"{bundle.name} is damaged or not a BeatFrame project ({exc})") from exc
 
 
 def _rel(target: str, base: Path) -> str | None:
@@ -76,12 +112,6 @@ def _rel(target: str, base: Path) -> str | None:
         return os.path.relpath(target, base)
     except ValueError:  # different drive on Windows
         return None
-
-
-def _write_atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
 
 
 def _dump_json(obj: Any) -> bytes:
@@ -137,16 +167,17 @@ def save_bundle(
     config: PipelineConfig,
     history: CommandHistory | None = None,
 ) -> Path:
-    """Write the session to ``path`` (a ``.beatframe`` folder). Returns the bundle folder."""
+    """Write the session to ``path`` as one zipped ``.beatframe`` file. Returns its path."""
     bundle = normalize_bundle_path(path)
-    if bundle.exists():
-        if not bundle.is_dir():
-            raise BundleError(f"{bundle} exists and is not a folder")
-        if any(bundle.iterdir()) and not is_bundle(bundle):
-            raise BundleError(
-                f"{bundle} already contains other files; choose a new name or an existing project"
-            )
-    bundle.mkdir(parents=True, exist_ok=True)
+    if bundle.is_dir():
+        raise BundleError(
+            f"A folder named {bundle.name} already exists there (an older-style project or "
+            "something else); choose another name"
+        )
+    if bundle.exists() and not _is_project_zip(bundle):
+        raise BundleError(f"{bundle} exists and is not a BeatFrame project; choose another name")
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    base = bundle.parent
 
     doc = project.model_copy(deep=True)
     # The session config is the truth (replan may have switched profile/providers)
@@ -154,43 +185,48 @@ def save_bundle(
 
     media: dict[str, Any] = {
         "photos": {
-            aid: {"path": a.path, "rel": _rel(a.path, bundle)} for aid, a in doc.assets.items()
+            aid: {"path": a.path, "rel": _rel(a.path, base)} for aid, a in doc.assets.items()
         },
-        "music": [{"src": m.src, "rel": _rel(m.src, bundle)} for m in doc.music],
+        "music": [{"src": m.src, "rel": _rel(m.src, base)} for m in doc.music],
     }
     manifest = {
         "format": BUNDLE_FORMAT,
+        "container": "zip",
         "project_schema": doc.schema_id,
         "name": doc.name,
         "saved_at": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
         "media": media,
     }
 
-    _write_atomic(
-        bundle / PROJECT_FILE, doc.model_dump_json(indent=2, by_alias=True).encode("utf-8")
-    )
-    _write_atomic(
-        bundle / ANALYSES_FILE,
-        _dump_json({k: v.model_dump(mode="json") for k, v in analyses.items()}),
-    )
-    if history is not None and (history.can_undo or history.can_redo):
-        _write_atomic(bundle / HISTORY_FILE, _history_to_blob(history))
-    else:
-        (bundle / HISTORY_FILE).unlink(missing_ok=True)
-    # Manifest last: its presence/timestamp marks a complete save
-    _write_atomic(bundle / MANIFEST, _dump_json(manifest))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        zf.writestr(MANIFEST, _dump_json(manifest))
+        zf.writestr(PROJECT_FILE, doc.model_dump_json(indent=2, by_alias=True))
+        zf.writestr(
+            ANALYSES_FILE, _dump_json({k: v.model_dump(mode="json") for k, v in analyses.items()})
+        )
+        if history is not None and (history.can_undo or history.can_redo):
+            # already LZMA-compressed: store as-is
+            zf.writestr(HISTORY_FILE, _history_to_blob(history), compress_type=zipfile.ZIP_STORED)
+    # Write next to the target and swap in, so a failed save never leaves a half-written project
+    tmp = bundle.with_name(bundle.name + ".tmp")
+    tmp.write_bytes(buf.getvalue())
+    os.replace(tmp, bundle)
     return bundle
 
 
 def load_bundle(path: str | Path) -> LoadedBundle:
     """Read a bundle back. Does NOT re-plan: the timeline comes back exactly as saved."""
     bundle = normalize_bundle_path(path)
-    if not is_bundle(bundle):
-        raise BundleError(f"{bundle} is not a BeatFrame project (no {PROJECT_FILE})")
+    if not bundle.exists():
+        raise BundleError(f"{bundle} not found")
+    files = _read_members(bundle)
+    if PROJECT_FILE not in files:
+        raise BundleError(f"{bundle.name} is not a BeatFrame project (no {PROJECT_FILE})")
 
     manifest: dict[str, Any] = {}
-    if (bundle / MANIFEST).is_file():
-        manifest = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
+    if MANIFEST in files:
+        manifest = json.loads(files[MANIFEST].decode("utf-8"))
         fmt = str(manifest.get("format", BUNDLE_FORMAT))
         kind, _, ver = fmt.partition("/")
         if kind != BUNDLE_FORMAT.split("/")[0] or not ver.isdigit() or int(ver) > _FORMAT_MAJOR:
@@ -198,9 +234,7 @@ def load_bundle(path: str | Path) -> LoadedBundle:
                 f"Unsupported project format {fmt!r} (this app reads {BUNDLE_FORMAT})"
             )
 
-    project = ProjectDocument.model_validate_json(
-        (bundle / PROJECT_FILE).read_text(encoding="utf-8")
-    )
+    project = ProjectDocument.model_validate_json(files[PROJECT_FILE].decode("utf-8"))
     config = (
         PipelineConfig.model_validate(project.pipeline_config)
         if project.pipeline_config
@@ -208,16 +242,16 @@ def load_bundle(path: str | Path) -> LoadedBundle:
     )
 
     analyses: dict[str, ImageAnalysis] = {}
-    if (bundle / ANALYSES_FILE).is_file():
-        raw = json.loads((bundle / ANALYSES_FILE).read_text(encoding="utf-8"))
+    if ANALYSES_FILE in files:
+        raw = json.loads(files[ANALYSES_FILE].decode("utf-8"))
         analyses = {
             k: ImageAnalysis.model_validate(v) for k, v in raw.items() if k in project.assets
         }
 
     history = CommandHistory()
-    if (bundle / HISTORY_FILE).is_file():
+    if HISTORY_FILE in files:
         try:
-            history = _history_from_blob((bundle / HISTORY_FILE).read_bytes())
+            history = _history_from_blob(files[HISTORY_FILE])
         except (lzma.LZMAError, ValueError, KeyError, IndexError):
             history = CommandHistory()  # history is a convenience; never block opening
 
@@ -227,12 +261,13 @@ def load_bundle(path: str | Path) -> LoadedBundle:
     music_rel = [m.get("rel") for m in saved_media.get("music", [])]
     missing: list[str] = []
     relinked: list[str] = []
+    base = _media_base(bundle)
 
     def locate(abs_path: str, rel: str | None) -> str | None:
         if Path(abs_path).exists():
             return abs_path
         if rel:
-            cand = (bundle / rel).resolve()
+            cand = (base / rel).resolve()
             if cand.exists():
                 return str(cand)
         return None

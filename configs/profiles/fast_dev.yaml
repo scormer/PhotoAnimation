@@ -74,6 +74,12 @@ output:
         codec: h264_nvenc
         cq: 22
         preset: p3
+      - provider: ffmpeg_amf
+        qp: 22
+        preset: speed
+      - provider: ffmpeg_qsv
+        quality: 22
+        preset: veryfast
       - provider: ffmpeg_x264
         codec: libx264
         crf: 22

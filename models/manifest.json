@@ -29,10 +29,10 @@
       "slot": "beat_tracker"
     },
     "birefnet_lite": {
-      "filename": "BiRefNet_lite-general-2K-epoch_232.onnx",
-      "url": "https://huggingface.co/ZhengPeng7/BiRefNet_lite/resolve/main/model.safetensors",
-      "sha256": null,
-      "size_bytes": 180000000,
+      "filename": "birefnet_lite_fp32.onnx",
+      "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx",
+      "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+      "size_bytes": 224005088,
       "licence": "MIT",
       "tier": "full",
       "slot": "saliency_detector"

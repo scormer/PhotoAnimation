@@ -56,9 +56,18 @@ def profiles() -> None:
 
 
 @app.command()
-def models() -> None:
-    """Inspect model manifest, licences, and local download status."""
+def models(
+    download: list[str] = typer.Option(
+        [], "--download", "-d", help="Download these model ids now ('all' for every model)"
+    ),
+) -> None:
+    """Inspect model manifest, licences, and local download status (optionally download)."""
     mm = ModelManager()
+    wanted = [m["id"] for m in mm.list_models()] if "all" in download else download
+    for mid in wanted:
+        console.print(f"Downloading {mid}...")
+        path = mm.ensure_model(mid)
+        console.print(f"  [green]{path}[/green]" if path else "  [red]failed[/red]")
     table = Table(title="BeatFrame Model Manifest")
     table.add_column("ID", style="cyan")
     table.add_column("Slot")
@@ -80,7 +89,9 @@ def make(
     export_resolve: Path | None = typer.Option(
         None, "--resolve", help="Optional Resolve FCPXML package folder"
     ),
-    profile: str = typer.Option("full_gpu", "--profile", "-p"),
+    profile: str = typer.Option(
+        "auto", "--profile", "-p", help="auto = full_gpu with a GPU AI runtime, else lite_cpu"
+    ),
     override: list[str] = typer.Option(
         [], "--override", help="Config override e.g. planner.cut_planner.provider=greedy_beat_snap"
     ),

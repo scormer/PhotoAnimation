@@ -109,7 +109,7 @@ export const App: React.FC = () => {
 
   const busy = Boolean(loadingMessage);
 
-  // ---- project folder (.beatframe) save / open
+  // ---- project file (.beatframe, a zip) save / open
   const desktop = window.pywebview?.api;
   const confirmDiscard = (what: string) =>
     !project || !dirty || window.confirm(`${what}? Your unsaved edits to "${project.name}" will be lost.`);
@@ -121,7 +121,7 @@ export const App: React.FC = () => {
       if (saveAs || !bundlePath) {
         const picked = desktop?.pick_save_project
           ? await desktop.pick_save_project(project.name)
-          : window.prompt("Save project folder as (full path, e.g. D:\\Videos\\Trip.beatframe):", bundlePath ?? "");
+          : window.prompt("Save project as (full path, e.g. D:\\Videos\\Trip.beatframe):", bundlePath ?? "");
         if (!picked) return;
         target = picked;
       }
@@ -134,7 +134,7 @@ export const App: React.FC = () => {
     void runAction("Opening project...", async () => {
       const picked = desktop?.pick_open_project
         ? await desktop.pick_open_project()
-        : window.prompt("Open project folder (full path to a .beatframe folder):");
+        : window.prompt("Open project (full path to a .beatframe file):");
       if (!picked) return;
       const payload = await api.openProject(picked);
       useProjectStore.setState({ selectedShotId: null, currentTimeS: 0, isPlaying: false });
@@ -251,7 +251,7 @@ export const App: React.FC = () => {
     return (
       <>
         <ImportScreen
-          profiles={registry?.profiles ?? ["full_gpu", "lite_cpu", "fast_dev"]}
+          profiles={registry?.profiles ?? ["auto", "full_gpu", "lite_cpu", "fast_dev"]}
           busy={busy}
           errorMessage={errorMessage}
           onError={setError}
@@ -515,7 +515,7 @@ export const App: React.FC = () => {
             </Text>
           )}
           <Button.Group>
-            <Tooltip label={bundlePath ? `Save (Ctrl+S) to ${bundlePath}` : "Save project folder (Ctrl+S)"}>
+            <Tooltip label={bundlePath ? `Save (Ctrl+S) to ${bundlePath}` : "Save project (Ctrl+S)"}>
               <Button
                 size="xs"
                 variant={dirty ? "filled" : "light"}

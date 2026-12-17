@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Badge, Button, Drawer, Group, Select, Stack, Text } from "@mantine/core";
 import type { RegistryResponse } from "../types";
+import { HardwareBadge, profileLabel, useHardware } from "../common/HardwareBadge";
 
 interface Props {
   opened: boolean;
@@ -32,6 +33,7 @@ export const EngineConfigDrawer: React.FC<Props> = ({
   activeConfig,
   onApply,
 }) => {
+  const hw = useHardware();
   const [profile, setProfile] = useState<string>(String(activeConfig.profile ?? "full_gpu"));
   const [selected, setSelected] = useState<Record<string, string>>({});
 
@@ -60,6 +62,7 @@ export const EngineConfigDrawer: React.FC<Props> = ({
       size="md"
     >
       <Stack gap="sm">
+        <HardwareBadge />
         <Text size="xs" c="dimmed">
           Swap any underlying AI model vendor or planning algorithm live. Stage caching reuses unaffected analyses automatically.
         </Text>
@@ -73,7 +76,7 @@ export const EngineConfigDrawer: React.FC<Props> = ({
               setSelected({});
             }
           }}
-          data={registry.profiles.map((p) => ({ value: p, label: p }))}
+          data={registry.profiles.map((p) => ({ value: p, label: profileLabel(p, hw) }))}
         />
 
         {SLOT_GROUPS.map((item) => {

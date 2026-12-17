@@ -1,5 +1,6 @@
 import type {
   EaseType,
+  HardwareInfo,
   MovementStyle,
   PaceMode,
   RegistryResponse,
@@ -29,7 +30,8 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => jsonFetch<{ status: string; profiles: string[] }>("/api/health"),
+  health: () =>
+    jsonFetch<{ status: string; profiles: string[]; hardware?: HardwareInfo }>("/api/health"),
   registry: () => jsonFetch<RegistryResponse>("/api/registry"),
   shaders: () => jsonFetch<{ vertex: string; fragment: string }>("/api/shaders"),
 

@@ -69,7 +69,7 @@ class DesktopBridge:
         return str(res) if res else None
 
     def pick_save_project(self, name: str = "My BeatFrame Video") -> str | None:
-        """Choose where to create the ``<name>.beatframe`` project folder."""
+        """Choose where to save the ``<name>.beatframe`` project file."""
         win = webview.active_window()
         if not win:
             return None
@@ -84,11 +84,14 @@ class DesktopBridge:
         return str(res[0] if isinstance(res, (list, tuple)) else res)
 
     def pick_open_project(self) -> str | None:
-        """Pick a ``.beatframe`` project folder (or the project.json inside it)."""
+        """Pick a ``.beatframe`` project file."""
         win = webview.active_window()
         if not win:
             return None
-        res = win.create_file_dialog(webview.FileDialog.FOLDER)
+        res = win.create_file_dialog(
+            webview.FileDialog.OPEN,
+            file_types=("BeatFrame project (*.beatframe)", "All files (*.*)"),
+        )
         return str(res[0]) if res else None
 
 

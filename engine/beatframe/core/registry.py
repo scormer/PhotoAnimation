@@ -16,8 +16,23 @@ from beatframe.schema.project import LicenceProfile
 
 logger = logging.getLogger(__name__)
 
+#: Code that runs as a separate program the user installed themselves (e.g. ffmpeg's libx264):
+#: it is never linked into or shipped with BeatFrame and its licence does not attach to the
+#: output, so the permissive profile allows it. (The gate exists for model weights / libraries.)
+GPL_EXTERNAL_TOOL = "GPL (external ffmpeg process)"
+
 PERMISSIVE_LICENCES = frozenset(
-    {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense", "CC0-1.0", "LGPL"}
+    {
+        "MIT",
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "ISC",
+        "Unlicense",
+        "CC0-1.0",
+        "LGPL",
+        GPL_EXTERNAL_TOOL,
+    }
 )
 
 

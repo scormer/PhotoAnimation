@@ -17,6 +17,7 @@ import { ArrowDownUp, FolderOpen, FolderPlus, ImagePlus, Music, Sparkles, Trash2
 import { api } from "../api/client";
 import { DEFAULT_ASPECT, OUTPUT_FORMATS } from "../outputFormats";
 import { SortableGrid } from "./SortableGrid";
+import { HardwareBadge, profileLabel, useHardware } from "../common/HardwareBadge";
 
 interface Props {
   profiles: string[];
@@ -25,7 +26,7 @@ interface Props {
   onError: (msg: string | null) => void;
   onMake: (args: { photos: string[]; audio: string; profile: string; sortByDate: boolean; aspect: string }) => void;
   onDemo: (profile: string, aspect: string) => void;
-  /** Open a saved .beatframe project folder. */
+  /** Open a saved .beatframe project file. */
   onOpen: () => void;
 }
 
@@ -36,7 +37,8 @@ export const ImportScreen: React.FC<Props> = ({ profiles, busy, errorMessage, on
   const [photos, setPhotos] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [audio, setAudio] = useState("");
-  const [profile, setProfile] = useState("fast_dev");
+  const [profile, setProfile] = useState("auto");
+  const hw = useHardware();
   const [sortByDate, setSortByDate] = useState(true);
   const [aspect, setAspect] = useState(DEFAULT_ASPECT);
   const [pathInput, setPathInput] = useState("");
@@ -101,7 +103,10 @@ export const ImportScreen: React.FC<Props> = ({ profiles, busy, errorMessage, on
       <Stack gap="md">
         <Group justify="space-between">
           <div>
-            <Title order={2}>BeatFrame Studio</Title>
+            <Group gap="sm" align="center">
+              <Title order={2}>BeatFrame Studio</Title>
+              <HardwareBadge />
+            </Group>
             <Text size="sm" c="dimmed">
               Add your photos and a song, then let BeatFrame cut them to the beat.
             </Text>
@@ -324,7 +329,7 @@ export const ImportScreen: React.FC<Props> = ({ profiles, busy, errorMessage, on
               label="Engine profile"
               value={profile}
               onChange={(v) => v && setProfile(v)}
-              data={profiles.map((p) => ({ value: p, label: p }))}
+              data={profiles.map((p) => ({ value: p, label: profileLabel(p, hw) }))}
             />
           </Group>
           <Button

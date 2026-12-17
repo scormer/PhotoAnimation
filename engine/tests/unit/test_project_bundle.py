@@ -1,9 +1,10 @@
-"""Save / open a session as a ``.beatframe`` project folder (edits, AI analysis, undo history)."""
+"""Save / open a session as one zipped ``.beatframe`` file (edits, AI analysis, undo history)."""
 
 from __future__ import annotations
 
 import json
 import shutil
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,21 @@ from fastapi.testclient import TestClient
 
 from beatframe.api.server import create_app
 from beatframe.core.project_bundle import BundleError, load_bundle, save_bundle
+
+
+def _members(bundle: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(bundle) as zf:
+        return {n: zf.read(n) for n in zf.namelist()}
+
+
+def _edit_json_member(bundle: Path, name: str, edit) -> None:  # type: ignore[no-untyped-def]
+    files = _members(bundle)
+    data = json.loads(files[name])
+    edit(data)
+    files[name] = json.dumps(data).encode("utf-8")
+    with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for n, b in files.items():
+            zf.writestr(n, b)
 
 
 def _demo(client: TestClient) -> tuple[str, dict]:
@@ -31,10 +47,15 @@ def test_save_open_round_trip_keeps_edits_analysis_and_history(tmp_path: Path) -
     assert saved.status_code == 200, saved.text
     saved = saved.json()
     bundle = Path(saved["bundle_path"])
-    assert bundle.name == "Trip.beatframe"
+    assert bundle.name == "Trip.beatframe" and bundle.is_file() and zipfile.is_zipfile(bundle)
     assert saved["dirty"] is False and saved["project"]["name"] == "Trip"
-    for f in ("bundle.json", "project.json", "analyses.json", "history.json.xz"):
-        assert (bundle / f).is_file(), f
+    assert set(_members(bundle)) == {
+        "bundle.json",
+        "project.json",
+        "analyses.json",
+        "history.json.xz",
+    }
+    assert not list(tmp_path.glob("*.tmp"))  # atomic write leaves nothing behind
 
     opened = client.post("/api/projects/open", json={"path": str(bundle)}).json()
     assert opened["dirty"] is False and opened["warnings"] == []
@@ -88,7 +109,7 @@ def test_open_relinks_media_moved_together_with_the_project(tmp_path: Path) -> N
 
     moved = tmp_path / "elsewhere" / "trip"
     shutil.move(str(trip), str(moved))
-    loaded = load_bundle(moved / "Trip.beatframe" / "project.json")  # a file inside works too
+    loaded = load_bundle(moved / "Trip.beatframe")
     assert loaded.missing_media == []
     assert len(loaded.relinked_media) == len(doc.assets) + 1
     assert all(Path(a.path).is_relative_to(moved) for a in loaded.project.assets.values())
@@ -104,28 +125,35 @@ def test_open_reports_missing_media_but_still_opens(tmp_path: Path) -> None:
             "bundle_path"
         ]
     )
-    doc = json.loads((bundle / "project.json").read_text(encoding="utf-8"))
-    first = doc["asset_order"][0]
-    doc["assets"][first]["path"] = str(tmp_path / "gone" / "x.jpg")
-    (bundle / "project.json").write_text(json.dumps(doc), encoding="utf-8")
-    man = json.loads((bundle / "bundle.json").read_text(encoding="utf-8"))
-    man["media"]["photos"][first]["rel"] = "gone/x.jpg"
-    (bundle / "bundle.json").write_text(json.dumps(man), encoding="utf-8")
+    first = json.loads(_members(bundle)["project.json"])["asset_order"][0]
+    _edit_json_member(
+        bundle,
+        "project.json",
+        lambda d: d["assets"][first].update(path=str(tmp_path / "gone" / "x.jpg")),
+    )
+    _edit_json_member(
+        bundle, "bundle.json", lambda m: m["media"]["photos"][first].update(rel="gone/x.jpg")
+    )
 
     res = client.post("/api/projects/open", json={"path": str(bundle)})
     assert res.status_code == 200
     assert any("not found" in w for w in res.json()["warnings"])
 
 
-def test_save_refuses_to_clobber_a_non_project_folder(tmp_path: Path) -> None:
+def test_save_refuses_to_clobber_files_that_are_not_projects(tmp_path: Path) -> None:
     client = TestClient(create_app())
     pid, _ = _demo(client)
-    target = tmp_path / "Stuff.beatframe"
-    target.mkdir()
-    (target / "important.txt").write_text("keep me")
-    r = client.post(f"/api/projects/{pid}/save", json={"path": str(target)})
+    folder = tmp_path / "Stuff.beatframe"
+    folder.mkdir()
+    (folder / "important.txt").write_text("keep me")
+    r = client.post(f"/api/projects/{pid}/save", json={"path": str(folder)})
     assert r.status_code == 400
-    assert (target / "important.txt").read_text() == "keep me"
+    assert (folder / "important.txt").read_text() == "keep me"
+
+    other = tmp_path / "Notes.beatframe"
+    other.write_text("not a project")
+    assert client.post(f"/api/projects/{pid}/save", json={"path": str(other)}).status_code == 400
+    assert other.read_text() == "not a project"
     # Save in place without ever choosing a path is refused too
     assert client.post(f"/api/projects/{pid}/save").status_code == 400
 
@@ -142,8 +170,31 @@ def test_open_rejects_non_project_and_future_format(tmp_path: Path) -> None:
             "bundle_path"
         ]
     )
-    man = json.loads((bundle / "bundle.json").read_text(encoding="utf-8"))
-    man["format"] = "beatframe.bundle/2"
-    (bundle / "bundle.json").write_text(json.dumps(man), encoding="utf-8")
+    _edit_json_member(bundle, "bundle.json", lambda m: m.update(format="beatframe.bundle/2"))
     with pytest.raises(BundleError, match="Unsupported"):
         load_bundle(bundle)
+
+    damaged = tmp_path / "Broken.beatframe"
+    damaged.write_bytes(b"PK\x03\x04 definitely not a whole zip")
+    assert client.post("/api/projects/open", json={"path": str(damaged)}).status_code == 400
+
+
+def test_projects_saved_as_folders_by_earlier_builds_still_open(tmp_path: Path) -> None:
+    client = TestClient(create_app())
+    pid, payload = _demo(client)
+    zipped = Path(
+        client.post(f"/api/projects/{pid}/save", json={"path": str(tmp_path / "Z")}).json()[
+            "bundle_path"
+        ]
+    )
+    legacy = tmp_path / "legacy" / "Old.beatframe"
+    legacy.mkdir(parents=True)
+    with zipfile.ZipFile(zipped) as zf:
+        zf.extractall(legacy)
+
+    for path in (legacy, legacy / "project.json"):
+        opened = client.post("/api/projects/open", json={"path": str(path)})
+        assert opened.status_code == 200, opened.text
+        body = opened.json()
+        assert body["project"]["timeline"] == payload["project"]["timeline"]
+        assert body["warnings"] == []

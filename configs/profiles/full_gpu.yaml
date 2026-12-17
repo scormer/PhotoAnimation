@@ -80,6 +80,12 @@ output:
         codec: h264_nvenc
         cq: 19
         preset: p5
+      - provider: ffmpeg_amf
+        qp: 19
+        preset: quality
+      - provider: ffmpeg_qsv
+        quality: 19
+        preset: medium
       - provider: ffmpeg_x264
         codec: libx264
         crf: 18

@@ -37,13 +37,33 @@ dev = [
 ai-onnx = [
     "onnxruntime>=1.19",
 ]
+# NVIDIA: ONNX models on CUDA (reuses the CUDA/cuDNN DLLs that ship with the ai-torch wheels)
+ai-cuda = [
+    "onnxruntime-gpu>=1.20,<1.24",  # CUDA 12 builds (match torch cu126)
+]
 ai-torch = [
+    "beat-this>=1.1",
     "torch>=2.5",
     "torchaudio>=2.5",
     "einops>=0.8",
     "soxr>=0.5",
     "rotary-embedding-torch>=0.8",
 ]
+
+[tool.uv]
+# onnxruntime and onnxruntime-gpu install the same `onnxruntime` module: pick one
+conflicts = [[{ extra = "ai-onnx" }, { extra = "ai-cuda" }]]
+
+# On Windows, PyPI only has CPU-only torch wheels; take CUDA builds so NVIDIA GPUs are used
+# (they still run on the CPU when no NVIDIA GPU is present).
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32'" }]
+torchaudio = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [project.scripts]
 beatframe = "beatframe.cli:app"

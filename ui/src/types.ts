@@ -203,12 +203,25 @@ export interface ProjectDocument {
   };
 }
 
+/** Engine hardware report (GET /api/health -> hardware), see engine core/hardware.py. */
+export interface HardwareInfo {
+  gpus: { name: string; vendor: "nvidia" | "amd" | "intel" | "other" | "software" }[];
+  cuda: { torch_installed: boolean; available: boolean; name: string | null };
+  onnx: { installed: boolean; providers: string[]; cuda: boolean; directml: boolean };
+  gpu_ai: "cuda" | null;
+  encoders: Record<string, boolean>;
+  video_encoder: string;
+  recommended_profile: string;
+  reason: string;
+  hints: string[];
+}
+
 export interface SessionPayload {
   project: ProjectDocument;
   analyses: Record<string, ImageAnalysis>;
   can_undo: boolean;
   can_redo: boolean;
-  /** `.beatframe` project folder this session was opened from / last saved to. */
+  /** `.beatframe` project file this session was opened from / last saved to. */
   bundle_path?: string | null;
   /** True when there are edits since the last save/open. */
   dirty?: boolean;
