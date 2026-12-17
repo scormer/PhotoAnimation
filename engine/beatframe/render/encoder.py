@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import shutil
 import subprocess
 from collections.abc import Callable, Iterable
@@ -21,6 +22,32 @@ def _ffmpeg_has_encoder(encoder_name: str) -> tuple[bool, str]:
     if encoder_name in proc.stdout:
         return True, f"{encoder_name} available"
     return False, f"{encoder_name} not compiled into ffmpeg"
+
+
+@functools.cache
+def _ffmpeg_can_encode(encoder_name: str) -> tuple[bool, str]:
+    """Hardware encoders: being compiled into ffmpeg is not enough (most Windows builds include
+    NVENC), so encode one tiny test frame to prove the GPU/driver is actually there.
+    """
+    ok, why = _ffmpeg_has_encoder(encoder_name)
+    if not ok:
+        return ok, why
+    exe = shutil.which("ffmpeg") or "ffmpeg"
+    try:
+        proc = subprocess.run(
+            [
+                exe, "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1",
+                "-frames:v", "1", "-c:v", encoder_name, "-f", "null", "-",
+            ],
+            capture_output=True, text=True, check=False, timeout=20,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"{encoder_name} test encode failed: {exc}"
+    if proc.returncode == 0:
+        return True, f"{encoder_name} available (test encode OK)"
+    last = (proc.stderr.strip().splitlines() or ["no compatible GPU/driver"])[-1]
+    return False, f"{encoder_name} unusable on this machine: {last}"
 
 
 class FfmpegVideoEncoder:
@@ -146,7 +173,7 @@ class FfmpegVideoEncoder:
     licence="LGPL",
     requires_gpu=False,
     description="Hardware-accelerated NVIDIA NVENC MP4 encoder via FFmpeg.",
-    availability_check=lambda: _ffmpeg_has_encoder("h264_nvenc"),
+    availability_check=lambda: _ffmpeg_can_encode("h264_nvenc"),
     tags=("nvenc", "gpu", "mp4"),
 )
 class FfmpegNvencEncoder(FfmpegVideoEncoder):

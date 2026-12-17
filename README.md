@@ -34,7 +34,12 @@ Every AI model and planning algorithm sits behind a typed `Protocol` slot in `be
 
 ## Quick Start
 
-Requirements: Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node.js 18+, and ffmpeg on `PATH`.
+Requirements (Windows 10/11, no specific GPU needed):
+- [uv](https://docs.astral.sh/uv/) (installs Python 3.12 for you) and Node.js 18+
+- ffmpeg on `PATH`, e.g. `winget install Gyan.FFmpeg` (then open a new terminal)
+- Any graphics driver with OpenGL 3.3 (Intel / AMD / NVIDIA) for MP4 rendering. An NVIDIA GPU is
+  only used when present (NVENC encoding, optional CUDA AI models); otherwise the CPU paths are used.
+- The desktop window uses Microsoft Edge WebView2, which ships with Windows 11.
 
 ### 0. First-time setup (from the repository root)
 ```powershell
