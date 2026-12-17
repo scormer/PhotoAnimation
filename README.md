@@ -1,5 +1,7 @@
 # BeatFrame: AI photo-to-music video studio (POC / MVP)
 
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md)
+
 BeatFrame turns a set of photos and a song into a beat-synced slideshow video. It detects the
 beats, sections and energy of the song, finds faces and subjects in every photo, and plans the
 cuts, Ken Burns pan/zoom moves and transitions to match the music. You can then fine-tune
