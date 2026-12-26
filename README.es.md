@@ -84,6 +84,10 @@ Todo se ejecuta localmente en tu PC (Windows 10/11). No necesitas cuenta ni serv
 - **Bandeja de fotos**: añade, elimina y arrastra para reordenar fotos, u ordénalas por fecha,
   nombre de archivo o al azar. El vídeo se vuelve a cortar automáticamente y tus ediciones siguen a
   su foto.
+- **Arrastrar y soltar**: suelta fotos o carpetas desde el Explorador entre dos fotos para
+  insertarlas ahí. Solo se analizan las fotos nuevas.
+- **Cambiar canción**: elige otra canción o suéltala en la ventana. El vídeo se vuelve a cortar sin
+  analizar de nuevo las fotos y se conservan tus ediciones bloqueadas.
 - **Rango de la canción**: elige qué parte de la canción usar.
 - **Formatos de salida**: 16:9 (1920×1080), 9:16 vertical (1080×1920), 1:1 (1080×1080),
   4:5 (1080×1350), o un tamaño personalizado desde la línea de comandos.

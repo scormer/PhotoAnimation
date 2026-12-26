@@ -3,6 +3,7 @@ import type {
   HardwareInfo,
   MovementStyle,
   PaceMode,
+  ProjectDocument,
   RegistryResponse,
   SessionPayload,
   TransitionStyle,
@@ -164,7 +165,14 @@ export const api = {
       body: JSON.stringify({ paths, insert_at: insertAt ?? null, progress_id: progressId ?? null }),
     }),
 
-  /** Progress of a running createProject / addPhotos call started with the same progress id. */
+  /** Use another song: only the song is analyzed; photos and locked edits are kept. */
+  changeSong: (projectId: string, path: string, progressId?: string) =>
+    jsonFetch<SessionPayload>(`/api/projects/${projectId}/song`, {
+      method: "POST",
+      body: JSON.stringify({ path, progress_id: progressId ?? null }),
+    }),
+
+  /** Progress of a running createProject / addPhotos / changeSong call started with the same progress id. */
   progress: (progressId: string) =>
     jsonFetch<{ message: string | null; fraction: number | null }>(
       `/api/progress/${encodeURIComponent(progressId)}`
@@ -197,5 +205,7 @@ export const api = {
   proxyUrl: (projectId: string, assetId: string) =>
     `/api/projects/${projectId}/assets/${assetId}/proxy`,
 
-  audioUrl: (projectId: string) => `/api/projects/${projectId}/audio`,
+  /** The song's hash is part of the URL, so changing the song (or undoing that) reloads the audio. */
+  audioUrl: (project: ProjectDocument) =>
+    `/api/projects/${project.project_id}/audio?v=${project.music[0]?.sha256.slice(0, 16) ?? ""}`,
 };

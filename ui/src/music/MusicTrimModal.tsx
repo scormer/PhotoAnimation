@@ -157,7 +157,7 @@ export const MusicTrimModal: React.FC<Props> = ({ opened, onClose, project, busy
 
         <audio
           ref={audioRef}
-          src={track ? api.audioUrl(project.project_id) : undefined}
+          src={track ? api.audioUrl(project) : undefined}
           preload="auto"
           onTimeUpdate={(e) => {
             const t = e.currentTarget.currentTime;

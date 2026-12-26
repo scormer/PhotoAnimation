@@ -237,11 +237,18 @@ class ImageAnalyzer:
         *,
         use_cache: bool = True,
         dup_hamming_threshold: int = 8,
+        known: dict[str, ImageAnalysis] | None = None,
         progress_cb: Callable[[int, int], None] | None = None,
     ) -> dict[str, ImageAnalysis]:
-        """Analyze photos in order; ``progress_cb(done, total)`` is called after each one."""
+        """Analyze photos in order; ``progress_cb(done, total)`` is called after each one.
+
+        ``known`` holds photos already analyzed: they are not analyzed again, only compared
+        against to spot near-duplicates.
+        """
         results: dict[str, ImageAnalysis] = {}
-        seen_hashes: list[tuple[str, str, float]] = []  # (asset_id, phash, overall)
+        seen_hashes: list[tuple[str, str, float]] = [  # (asset_id, phash, overall)
+            (aid, a.quality.perceptual_hash, a.quality.overall) for aid, a in (known or {}).items()
+        ]
 
         for n, asset in enumerate(assets, start=1):
             ana = self.analyze_asset(asset, use_cache=use_cache)

@@ -16,6 +16,7 @@ import {
 import { ArrowDownUp, FolderOpen, FolderPlus, ImagePlus, Music, Sparkles, Trash2, Wand2, X } from "lucide-react";
 import { api } from "../api/client";
 import { DEFAULT_ASPECT, OUTPUT_FORMATS } from "../outputFormats";
+import { droppedPaths, splitDropped, useWindowFileDrop } from "./fileDrop";
 import { SortableGrid } from "./SortableGrid";
 import { HardwareBadge, profileLabel, useHardware } from "../common/HardwareBadge";
 
@@ -61,6 +62,17 @@ export const ImportScreen: React.FC<Props> = ({ profiles, busy, errorMessage, on
       onError(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const dragOver = useWindowFileDrop(async () => {
+    if (busy) return;
+    try {
+      const { photos: dropped, song } = splitDropped(await droppedPaths());
+      if (song) setAudio(song);
+      await addPaths(dropped);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    }
+  });
 
   const removeSelected = () => {
     setPhotos((prev) => prev.filter((p) => !selected.has(p)));
@@ -248,13 +260,14 @@ export const ImportScreen: React.FC<Props> = ({ profiles, busy, errorMessage, on
               background: "#0f131c",
               borderRadius: 8,
               padding: 8,
+              outline: dragOver ? "2px dashed #60a5fa" : undefined,
             }}
           >
             {photos.length === 0 ? (
               <Stack align="center" justify="center" h={140} gap={4}>
                 <ImagePlus size={28} color="#64748b" />
                 <Text size="sm" c="dimmed">
-                  No photos yet. Use “Add Photos…” or “Add Folder…”.
+                  No photos yet. Drag them here (a song too), or use “Add Photos…” / “Add Folder…”.
                 </Text>
               </Stack>
             ) : (

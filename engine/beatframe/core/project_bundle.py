@@ -244,9 +244,8 @@ def load_bundle(path: str | Path) -> LoadedBundle:
     analyses: dict[str, ImageAnalysis] = {}
     if ANALYSES_FILE in files:
         raw = json.loads(files[ANALYSES_FILE].decode("utf-8"))
-        analyses = {
-            k: ImageAnalysis.model_validate(v) for k, v in raw.items() if k in project.assets
-        }
+        # Includes photos removed from the project: undo can bring them back
+        analyses = {k: ImageAnalysis.model_validate(v) for k, v in raw.items()}
 
     history = CommandHistory()
     if HISTORY_FILE in files:

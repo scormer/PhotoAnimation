@@ -23,6 +23,7 @@ import {
   FolderOpen,
   Gauge,
   Music,
+  Music2,
   PanelLeftClose,
   PanelLeftOpen,
   Pause,
@@ -38,6 +39,7 @@ import { api } from "./api/client";
 import { BusyOverlay } from "./common/BusyOverlay";
 import { HelpTips } from "./common/HelpTips";
 import { ImportScreen } from "./media/ImportScreen";
+import { droppedPaths, splitDropped, useWindowFileDrop } from "./media/fileDrop";
 import { PhotoBin } from "./media/PhotoBin";
 import { fmtTime, MusicTrimModal } from "./music/MusicTrimModal";
 import { TransitionPanel } from "./timeline/TransitionPanel";
@@ -397,8 +399,13 @@ export const App: React.FC = () => {
     }
   };
 
+  // Files dropped on the studio, handled below once a project is open
+  const dropRef = React.useRef<(insertAt?: number) => void>(() => {});
+  const fileDragOver = useWindowFileDrop(() => dropRef.current());
+
   // First screen: media bin import (photos + song)
   if (!project) {
+    dropRef.current = () => {}; // the import screen handles its own drops
     return (
       <>
         <ImportScreen
@@ -486,6 +493,27 @@ export const App: React.FC = () => {
         keepPhoto(() => api.arrangePhotos(pid, by, by === "shuffle" ? Math.floor(Math.random() * 1e6) : undefined))
       ),
   };
+  const changeSong = (path: string) =>
+    runAction("Analyzing the new song (photos are kept)...", async () => {
+      applySession(await withProgress((progressId) => api.changeSong(pid, path, progressId)));
+      setCurrentTimeS(0);
+    });
+  const pickSong = async () => {
+    const path = desktop ? await desktop.pick_audio() : window.prompt("Song (full path, e.g. D:\\Music\\song.mp3):");
+    if (path?.trim()) await changeSong(path.trim());
+  };
+  const dropFiles = async (insertAt?: number) => {
+    if (busy) return;
+    try {
+      const { photos, song } = splitDropped(await droppedPaths());
+      if (photos.length) await bin.add(photos, insertAt);
+      // A failed add shows its message; changing the song now would clear it
+      if (song && !useProjectStore.getState().errorMessage) await changeSong(song);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  dropRef.current = (insertAt) => void dropFiles(insertAt);
   const shotOfAsset = (assetId: string) => shots.find((s) => s.asset === assetId);
   const songRange = project.music[0]?.range;
   const songTrimmed =
@@ -513,6 +541,7 @@ export const App: React.FC = () => {
       return;
     replan(`Re-framing for ${v}...`, { aspect: v });
   };
+  const songName = project.music[0]?.src.split(/[\\/]/).pop() ?? "No song";
   const songLabel = songRange ? `${fmtTime(songRange.in)}–${fmtTime(songRange.out)}` : "Whole song";
 
   /** Project settings that change rarely: a collapsible left rail, so the work area gets the width. */
@@ -592,6 +621,19 @@ export const App: React.FC = () => {
         <Text size="xs" fw={500}>
           Song
         </Text>
+        <Text size="xs" c="dimmed" truncate title={project.music[0]?.src}>
+          {songName}
+        </Text>
+        <Button
+          size="xs"
+          variant="light"
+          color="grape"
+          leftSection={<Music2 size={13} />}
+          disabled={busy}
+          onClick={() => void pickSong()}
+        >
+          Change song…
+        </Button>
         <Button
           size="xs"
           variant={songTrimmed ? "filled" : "light"}
@@ -681,6 +723,11 @@ export const App: React.FC = () => {
           onClick={() => replan("Re-planning with new seed...", { seed: project.style.seed + 1 })}
         >
           <RefreshCw size={15} />
+        </ActionIcon>
+      </Tooltip>
+      <Tooltip label={`Change song (${songName})`} position="right">
+        <ActionIcon variant="light" color="grape" disabled={busy} aria-label="Change song" onClick={() => void pickSong()}>
+          <Music2 size={15} />
         </ActionIcon>
       </Tooltip>
       <Tooltip label={`Song: ${songLabel}`} position="right">
@@ -975,6 +1022,7 @@ export const App: React.FC = () => {
         onReorder={bin.reorder}
         onRemove={bin.remove}
         onAdd={bin.add}
+        onDropFiles={(insertAt) => void dropFiles(insertAt)}
         onArrange={bin.arrange}
       />
 
@@ -1046,6 +1094,11 @@ export const App: React.FC = () => {
       />
 
       <BusyOverlay message={loadingMessage} progress={busyProgress} />
+      {fileDragOver && !busy && (
+        <div
+          style={{ position: "fixed", inset: 0, zIndex: 9000, pointerEvents: "none", border: "3px dashed #60a5fa" }}
+        />
+      )}
 
       {/* Export Modal */}
       <Modal opened={exportOpen} onClose={() => setExportOpen(false)} title="Export Video / DaVinci Resolve">

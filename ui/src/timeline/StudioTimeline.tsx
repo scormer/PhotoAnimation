@@ -129,7 +129,7 @@ export const StudioTimeline: React.FC<Props> = ({
   useEffect(() => setView((v) => v), [totalDurS, setView]);
 
   // ---- audio playback (a plain <audio>; the waveform is drawn by us so it shares the zoom)
-  const audioUrl = api.audioUrl(project.project_id);
+  const audioUrl = api.audioUrl(project);
   useEffect(() => {
     let alive = true;
     setPeaks(null);
@@ -139,6 +139,16 @@ export const StudioTimeline: React.FC<Props> = ({
     return () => {
       alive = false;
     };
+  }, [audioUrl]);
+
+  // Another song (changed, or undone): stop playing the old one and show the whole new one
+  const shownAudio = useRef(audioUrl);
+  useEffect(() => {
+    if (shownAudio.current === audioUrl) return;
+    shownAudio.current = audioUrl;
+    onPlayingChange(false);
+    setView(fullView(totalDurS));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioUrl]);
 
   useEffect(() => {

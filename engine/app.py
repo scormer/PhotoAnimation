@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import socket
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 import webview
@@ -21,6 +23,25 @@ def _find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _enable_file_drop(window: webview.Window) -> None:
+    """Pass files dropped on the window to the UI with their full paths.
+
+    A page never sees the path of a dropped file; pywebview adds it to drop events handled in
+    Python. ui/src/media/fileDrop.ts waits for the ``beatframe:dropped`` event sent here.
+    """
+
+    def on_drop(event: dict[str, Any]) -> None:
+        files = (event.get("dataTransfer") or {}).get("files") or []
+        paths = [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
+        if files:
+            detail = json.dumps(paths)
+            window.run_js(
+                f"window.dispatchEvent(new CustomEvent('beatframe:dropped', {{detail: {detail}}}))"
+            )
+
+    window.events.loaded += lambda: window.dom.document.on("drop", on_drop)
 
 
 class DesktopBridge:
@@ -53,7 +74,7 @@ class DesktopBridge:
             return None
         res = win.create_file_dialog(
             webview.FileDialog.OPEN,
-            file_types=("Audio Files (*.mp3;*.wav;*.flac;*.m4a)", "All files (*.*)"),
+            file_types=("Audio Files (*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg)", "All files (*.*)"),
         )
         return str(res[0]) if res else None
 
@@ -127,7 +148,7 @@ def main() -> None:
     url = (
         f"http://127.0.0.1:{port}/?token={token}" if UI_DIST.exists() else "http://127.0.0.1:5173/"
     )
-    webview.create_window(
+    window = webview.create_window(
         "BeatFrame Studio",
         url,
         width=1440,
@@ -135,6 +156,8 @@ def main() -> None:
         min_size=(1100, 720),
         js_api=DesktopBridge(),
     )
+    if window:
+        _enable_file_drop(window)
     webview.start(gui="edgechromium")
     server.should_exit = True
 

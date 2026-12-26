@@ -15,6 +15,8 @@ interface Props {
   onRemove: (assetIds: string[]) => void;
   /** paths to add, inserted after `insertAt` index (or at the end). */
   onAdd: (paths: string[], insertAt?: number) => void;
+  /** Files dropped between photos: insert them before index `insertAt`. */
+  onDropFiles: (insertAt: number) => void;
   onArrange: (by: "date" | "filename" | "shuffle") => void;
 }
 
@@ -32,6 +34,7 @@ export const PhotoBin: React.FC<Props> = ({
   onReorder,
   onRemove,
   onAdd,
+  onDropFiles,
   onArrange,
 }) => {
   const [expanded, setExpanded] = useState(false);
@@ -159,6 +162,7 @@ export const PhotoBin: React.FC<Props> = ({
           }}
           onReorder={onReorder}
           onOpen={onOpenAsset}
+          onDropFiles={onDropFiles}
           thumb={expanded ? 128 : 84}
           disabled={busy}
         />

@@ -15,16 +15,19 @@ import beatframe.planner  # noqa: F401
 import beatframe.render  # noqa: F401
 import beatframe.vision  # noqa: F401
 from beatframe.core.cache import ContentCache
+from beatframe.core.commands import max_transition_frames
 from beatframe.core.config import PipelineConfig, load_pipeline_config
 from beatframe.core.registry import registry
 from beatframe.export.fcpxml import ExportPackageResult
-from beatframe.ingest.photos import ingest_photos_from_paths
+from beatframe.ingest.photos import collect_image_paths, ingest_photos_from_paths
 from beatframe.music.analyzer import MusicAnalyzer
+from beatframe.schema.music import MusicMap
 from beatframe.schema.planning import FitReport, Shot, Timeline
 from beatframe.schema.project import (
     AudioRange,
     MusicTrackRef,
     OutputSpec,
+    PhotoAsset,
     ProjectDocument,
     StyleConfig,
 )
@@ -71,15 +74,7 @@ class BeatFrameEngine:
         out_spec = output or OutputSpec()
         style_cfg = style or StyleConfig(licence_profile=self.config.licence_profile)
 
-        if progress_cb:
-            progress_cb("Decoding canonical WAV...", 0.05)
-        dec_res = registry.resolve_from_config(self.config, "music", "decoder")
-        decoded = dec_res.instance.decode(Path(audio_path), self.cache)
-
-        if progress_cb:
-            progress_cb("Analyzing music (beats, sections, intensity)...", 0.20)
-        music_analyzer = MusicAnalyzer(self.config, self.cache)
-        music_map = music_analyzer.analyze(decoded, fps=out_spec.fps)
+        track_ref, music_map = self._load_song(audio_path, out_spec.fps, progress_cb)
 
         if progress_cb:
             progress_cb("Ingesting photos & generating proxies...", 0.45)
@@ -92,15 +87,6 @@ class BeatFrameEngine:
         img_analyzer = ImageAnalyzer(self.config, self.cache)
         analyses = img_analyzer.analyze_batch(
             assets_list, progress_cb=_photo_progress(progress_cb, 0.65, 0.85)
-        )
-
-        track_ref = MusicTrackRef(
-            asset="a1",
-            wav=str(decoded.wav_path),
-            src=str(decoded.src_path),
-            sha256=decoded.sha256,
-            range=AudioRange(**{"in": music_map.trim_in_s, "out": music_map.trim_out_s}),
-            fade_out_s=music_map.fade_out_s if music_map.fade_out_s > 0 else 2.5,
         )
 
         project = ProjectDocument(
@@ -121,6 +107,59 @@ class BeatFrameEngine:
         if progress_cb:
             progress_cb("Done", 1.0)
         return project, analyses
+
+    def _load_song(
+        self,
+        audio_path: Path,
+        fps: tuple[int, int],
+        progress_cb: Callable[[str, float], None] | None = None,
+    ) -> tuple[MusicTrackRef, MusicMap]:
+        """Decode and analyze a song; its range defaults to the auto-trimmed whole song."""
+        if progress_cb:
+            progress_cb("Decoding canonical WAV...", 0.05)
+        dec_res = registry.resolve_from_config(self.config, "music", "decoder")
+        decoded = dec_res.instance.decode(Path(audio_path), self.cache)
+
+        if progress_cb:
+            progress_cb("Analyzing music (beats, sections, intensity)...", 0.20)
+        music_map = MusicAnalyzer(self.config, self.cache).analyze(decoded, fps=fps)
+        track = MusicTrackRef(
+            asset="a1",
+            wav=str(decoded.wav_path),
+            src=str(decoded.src_path),
+            sha256=decoded.sha256,
+            range=AudioRange(**{"in": music_map.trim_in_s, "out": music_map.trim_out_s}),
+            fade_out_s=music_map.fade_out_s if music_map.fade_out_s > 0 else 2.5,
+        )
+        return track, music_map
+
+    def change_song(
+        self,
+        project: ProjectDocument,
+        analyses: dict[str, ImageAnalysis],
+        audio_path: Path,
+        *,
+        progress_cb: Callable[[str, float], None] | None = None,
+    ) -> None:
+        """Swap the song and re-cut to it. Photos are not re-analyzed; locked edits are kept.
+
+        The project is only touched once the new song has been decoded and analyzed.
+        """
+        track, music_map = self._load_song(audio_path, project.output.fps, progress_cb)
+        if progress_cb:
+            progress_cb("Re-cutting the video to the new song...", 0.9)
+        project.music = [track]
+        project.music_map = music_map
+        self.plan_project(project, analyses)
+
+    def ensure_song_wav(self, project: ProjectDocument) -> None:
+        """Re-create the decoded WAV (machine-local cache) if it is gone and the song is not."""
+        if not project.music or Path(project.music[0].wav).exists():
+            return
+        src = Path(project.music[0].src)
+        if src.exists():
+            dec = registry.resolve_from_config(self.config, "music", "decoder")
+            project.music[0].wav = str(dec.instance.decode(src, self.cache).wav_path)
 
     def evaluate_fit(
         self,
@@ -272,6 +311,11 @@ class BeatFrameEngine:
                 "transition_planner": trans_res.trace_dict(),
             },
         )
+        # A locked transition may not fit any more if its photos got shorter (e.g. a faster song)
+        for idx, shot in enumerate(shots):
+            limit = max_transition_frames(project, idx)
+            if shot.transition_in.locked and shot.transition_in.frames > limit:
+                shot.transition_in = shot.transition_in.model_copy(update={"frames": limit})
         project.pipeline_config = self.config.model_dump(mode="json")
         return project
 
@@ -395,39 +439,57 @@ class BeatFrameEngine:
     ) -> list[str]:
         """Ingest files/folders, skip photos already in the project, insert them, re-plan.
 
-        Returns the new asset ids (in insertion order).
+        Only the new photos are read and analyzed. Returns their asset ids (in insertion order).
         """
         known_paths = {str(Path(a.path).resolve()).lower() for a in project.assets.values()}
-        fresh = ingest_photos_from_paths(inputs, self.cache, sort_by_exif=False)
-        next_n = 1 + max((int(aid[1:]) for aid in project.assets if aid[1:].isdigit()), default=0)
-        new_ids: list[str] = []
-        for asset in fresh:
-            if str(Path(asset.path).resolve()).lower() in known_paths:
-                continue
-            asset.id = f"i{next_n:04d}"
-            next_n += 1
-            project.assets[asset.id] = asset
-            known_paths.add(str(Path(asset.path).resolve()).lower())
-            new_ids.append(asset.id)
+        new_paths: list[Path] = []
+        for path in collect_image_paths(inputs):
+            if str(path).lower() not in known_paths:
+                known_paths.add(str(path).lower())
+                new_paths.append(path)
+        fresh = ingest_photos_from_paths(new_paths, self.cache, sort_by_exif=False)
+        if not fresh:
+            return []
+        # Ids of removed photos stay reserved (their analysis is kept for undo)
+        used = {*project.assets, *analyses}
+        next_n = 1 + max((int(aid[1:]) for aid in used if aid[1:].isdigit()), default=0)
+        for n, asset in enumerate(fresh, start=next_n):
+            asset.id = f"i{n:04d}"
+
+        def analyzed(asset: PhotoAsset) -> bool:
+            ana = analyses.get(asset.id)
+            return ana is not None and ana.asset_sha256 == asset.sha256
+
+        # Normally just the new photos; older ones only if their analysis was lost
+        current = [project.assets[a] for a in project.asset_order if a in project.assets]
+        known = {a.id: analyses[a.id] for a in current if analyzed(a)}
+        lost = [
+            a
+            for a in current
+            if a.id not in known and any(p and Path(p).exists() for p in (a.proxy_path, a.path))
+        ]
+        found = ImageAnalyzer(self.config, self.cache).analyze_batch(
+            lost + fresh, known=known, progress_cb=_photo_progress(progress_cb, 0.1, 0.9)
+        )
+
+        analyses.update(found)
+        project.assets.update({a.id: a for a in fresh})
+        new_ids = [a.id for a in fresh]
         pos = len(project.asset_order) if insert_at is None else max(0, insert_at)
         project.asset_order[pos:pos] = new_ids
-        if new_ids:
-            analyses.update(
-                self.reload_analyses(project, progress_cb=_photo_progress(progress_cb, 0.1, 0.9))
-            )
-            if progress_cb:
-                progress_cb("Re-cutting the video...", 0.92)
-            self.plan_project(project, analyses)
+        if progress_cb:
+            progress_cb("Re-cutting the video...", 0.92)
+        self.plan_project(project, analyses)
         return new_ids
 
     def remove_photos(
         self, project: ProjectDocument, analyses: dict[str, ImageAnalysis], asset_ids: list[str]
     ) -> None:
+        """Take photos out of the project. Their analyses are kept, so undo needs no re-analysis."""
         drop = set(asset_ids)
         project.asset_order = [a for a in project.asset_order if a not in drop]
         for aid in drop:
             project.assets.pop(aid, None)
-            analyses.pop(aid, None)
         self.plan_project(project, analyses)
 
     def reorder_photos(
@@ -468,12 +530,3 @@ class BeatFrameEngine:
             raise ValueError(f"Unknown arrange mode: {by}")
         project.asset_order = ids
         self.plan_project(project, analyses)
-
-    def reload_analyses(
-        self,
-        project: ProjectDocument,
-        progress_cb: Callable[[int, int], None] | None = None,
-    ) -> dict[str, ImageAnalysis]:
-        img_analyzer = ImageAnalyzer(self.config, self.cache)
-        ordered = [project.assets[aid] for aid in project.asset_order if aid in project.assets]
-        return img_analyzer.analyze_batch(ordered, use_cache=True, progress_cb=progress_cb)

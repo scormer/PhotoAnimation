@@ -19,12 +19,14 @@ const SECTIONS: { title: string; tips: [React.ReactNode, string][] }[] = [
       ["Shift+wheel", "scroll along the song"],
       ["Drag ◆", "move a cut (snaps to beats; hold Alt for free)"],
       ["Double-click", "a shot to open the start/end editor"],
+      ["Drop a song", "on the window to change the music; photos and locked edits are kept"],
     ],
   },
   {
     title: "Photos",
     tips: [
       ["Drag", "to reorder (the video is re-cut)"],
+      ["Drop files", "from Explorer to add them at that spot; only new photos are analyzed"],
       ["Ctrl / Shift+click", "select several"],
       [<Kbd key="k">Del</Kbd>, "remove the selected photos"],
       ["Double-click", "a photo to edit its framing"],

@@ -69,6 +69,10 @@ Everything runs locally on your PC (Windows 10/11). No account or cloud service 
   music) and "apply to all".
 - **Photo bin**: add, remove and drag to reorder photos, or arrange them by date, file name or
   shuffle. The video is re-cut automatically and your edits stay with their photo.
+- **Drag and drop**: drop photos or folders from Explorer between two photos to insert them there.
+  Only the new photos are analysed.
+- **Change song**: pick another song, or drop one on the window. The video is re-cut to it without
+  re-analysing the photos, and your locked edits are kept.
 - **Song range**: choose which part of the song to use.
 - **Output formats**: 16:9 (1920×1080), 9:16 vertical (1080×1920), 1:1 (1080×1080),
   4:5 (1080×1350), or a custom size from the command line.

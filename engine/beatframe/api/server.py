@@ -135,6 +135,11 @@ class AddPhotosRequest(BaseModel):
     progress_id: str | None = None
 
 
+class ChangeSongRequest(BaseModel):
+    path: str
+    progress_id: str | None = None
+
+
 class AssetIdsRequest(BaseModel):
     asset_ids: list[str]
 
@@ -219,7 +224,11 @@ def create_app(
     def _session_payload(sess: ProjectSession) -> dict[str, Any]:
         return {
             "project": sess.project.model_dump(mode="json", by_alias=True),
-            "analyses": {k: v.model_dump(mode="json") for k, v in sess.analyses.items()},
+            "analyses": {
+                k: v.model_dump(mode="json")
+                for k, v in sess.analyses.items()
+                if k in sess.project.assets
+            },
             "can_undo": sess.history.can_undo,
             "can_redo": sess.history.can_redo,
             "bundle_path": sess.bundle_path,
@@ -241,6 +250,8 @@ def create_app(
         if doc.music and sess.project.music and doc.music[0].sha256 == sess.project.music[0].sha256:
             doc.music[0].src = sess.project.music[0].src
             doc.music[0].wav = sess.project.music[0].wav
+        else:  # undo/redo of a song change
+            BeatFrameEngine(sess.config).ensure_song_wav(doc)
         sess.project = doc
 
     @api.post("/api/projects/{project_id}/save")
@@ -287,11 +298,7 @@ def create_app(
                 asset.proxy_path = fresh.proxy_path
                 if fresh.sha256 != asset.sha256:
                     warnings.append(f"{asset.filename} changed on disk since the project was saved")
-        if project.music and not Path(project.music[0].wav).exists():
-            src = Path(project.music[0].src)
-            if src.exists():
-                dec = registry.resolve_from_config(loaded.config, "music", "decoder")
-                project.music[0].wav = str(dec.instance.decode(src, engine.cache).wav_path)
+        engine.ensure_song_wav(project)
 
         # Photos whose analysis is missing from the bundle: cache first, models only if needed
         todo = [
@@ -726,6 +733,26 @@ def create_app(
             raise HTTPException(status_code=404, detail="Project not found")
         return sess
 
+    @api.post("/api/projects/{project_id}/song")
+    def change_song(project_id: str, req: ChangeSongRequest) -> dict[str, Any]:
+        """Use another song: analyzes only the song, keeps photo analyses and locked edits."""
+        sess = _session_or_404(project_id)
+        before = sess.project.model_copy(deep=True)
+        try:
+            BeatFrameEngine(sess.config).change_song(
+                sess.project,
+                sess.analyses,
+                Path(req.path),
+                progress_cb=_progress_reporter(req.progress_id),
+            )
+        except Exception as exc:
+            sess.project = before
+            raise HTTPException(status_code=400, detail=f"Could not use that song: {exc}") from exc
+        finally:
+            progress.pop(req.progress_id or "", None)
+        sess.history.record("Change song", before, sess.project)
+        return _session_payload(sess)
+
     @api.post("/api/projects/{project_id}/assets/add")
     def add_photos(project_id: str, req: AddPhotosRequest) -> dict[str, Any]:
         sess = _session_or_404(project_id)
@@ -742,7 +769,10 @@ def create_app(
         finally:
             progress.pop(req.progress_id or "", None)
         if not new_ids:
-            raise HTTPException(status_code=400, detail="No new readable photos found.")
+            raise HTTPException(
+                status_code=400,
+                detail="No new readable photos found (photos already in the project are skipped).",
+            )
         sess.history.record(f"Add {len(new_ids)} photo(s)", before, sess.project)
         return _session_payload(sess)
 

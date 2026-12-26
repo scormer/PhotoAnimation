@@ -189,6 +189,7 @@ export interface ProjectDocument {
     asset: string;
     wav: string;
     src: string;
+    sha256: string;
     range: { in: number; out: number };
     fade_out_s: number;
   }>;

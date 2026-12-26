@@ -83,6 +83,10 @@ Tout s'exécute localement sur votre PC (Windows 10/11). Aucun compte ni service
 - **Bac à photos** : ajoutez, supprimez et faites glisser les photos pour les réordonner, ou classez-
   les par date, nom de fichier ou au hasard. La vidéo est recoupée automatiquement et vos
   modifications suivent leur photo.
+- **Glisser-déposer** : déposez des photos ou des dossiers depuis l'Explorateur entre deux photos pour
+  les insérer à cet endroit. Seules les nouvelles photos sont analysées.
+- **Changer de morceau** : choisissez un autre morceau ou déposez-le sur la fenêtre. La vidéo est
+  redécoupée sans réanalyser les photos, et vos modifications verrouillées sont conservées.
 - **Plage du morceau** : choisissez la partie du morceau à utiliser.
 - **Formats de sortie** : 16:9 (1920×1080), 9:16 vertical (1080×1920), 1:1 (1080×1080),
   4:5 (1080×1350), ou une taille personnalisée en ligne de commande.

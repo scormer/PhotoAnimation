@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Text } from "@mantine/core";
+import { isFileDrag } from "./fileDrop";
 
 export interface GridItem {
   key: string;
@@ -15,6 +16,8 @@ interface Props {
   /** Called with the complete new key order after a drag-and-drop. */
   onReorder: (keys: string[]) => void;
   onOpen?: (key: string) => void;
+  /** Files from Explorer were dropped before index `idx` (called during the drop event). */
+  onDropFiles?: (idx: number) => void;
   thumb?: number;
   disabled?: boolean;
   /** Key of the item to outline as "current" (e.g. the photo under the playhead). */
@@ -40,6 +43,7 @@ export const SortableGrid: React.FC<Props> = ({
   onSelectionChange,
   onReorder,
   onOpen,
+  onDropFiles,
   thumb = 96,
   disabled,
   currentKey,
@@ -67,6 +71,8 @@ export const SortableGrid: React.FC<Props> = ({
     }
   };
 
+  const accepts = (ev: React.DragEvent) => Boolean(dragKeys || (onDropFiles && isFileDrag(ev.dataTransfer)));
+
   const finish = () => {
     setDragKeys(null);
     setDropIdx(null);
@@ -84,13 +90,18 @@ export const SortableGrid: React.FC<Props> = ({
       }}
       onDragOver={(ev) => {
         // dropping in the empty space after the last thumbnail -> move to end
-        if (dragKeys && ev.target === ev.currentTarget) {
+        if (accepts(ev) && ev.target === ev.currentTarget) {
           ev.preventDefault();
           setDropIdx(items.length);
         }
       }}
+      onDragLeave={(ev) => {
+        if (!dragKeys && !ev.currentTarget.contains(ev.relatedTarget as Node | null)) setDropIdx(null);
+      }}
       onDrop={(ev) => {
+        if (!dragKeys && !accepts(ev)) return; // left to the window's file drop
         ev.preventDefault();
+        if (!dragKeys) onDropFiles?.(dropIdx ?? items.length);
         if (dragKeys && dropIdx !== null) {
           const next = moveKeys(keys, dragKeys, dropIdx);
           if (next.join("|") !== keys.join("|")) onReorder(next);
@@ -113,7 +124,7 @@ export const SortableGrid: React.FC<Props> = ({
               ev.dataTransfer.setData("text/plain", moving.join(","));
             }}
             onDragOver={(ev) => {
-              if (!dragKeys) return;
+              if (!accepts(ev)) return;
               ev.preventDefault();
               const r = (ev.currentTarget as HTMLDivElement).getBoundingClientRect();
               setDropIdx(ev.clientX < r.left + r.width / 2 ? idx : idx + 1);
@@ -130,8 +141,8 @@ export const SortableGrid: React.FC<Props> = ({
               userSelect: "none",
             }}
           >
-            {dropIdx === idx && dragKeys && <DropBar side="left" />}
-            {dropIdx === idx + 1 && idx === items.length - 1 && dragKeys && <DropBar side="right" />}
+            {dropIdx === idx && <DropBar side="left" />}
+            {dropIdx === idx + 1 && idx === items.length - 1 && <DropBar side="right" />}
             <div
               style={{
                 width: thumb,
