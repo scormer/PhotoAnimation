@@ -39,7 +39,7 @@ MOVEMENT_PAN = {
 }
 # Subject-zoom targets, calibrated against a user's hand-made muvee magicSpot edits (60 photos):
 # zoom ratio wide->tight median 1.85x (IQR 1.44-2.45); face-union fills ~52% of tight-rect height,
-# centred horizontally at ~0.5 and vertically at ~0.42.
+# centred horizontally at ~0.5 and vertically at ~0.42 (faces now sit higher: see FACE_CENTER_Y).
 MOVEMENT_FACE_FILL = {
     MovementStyle.SUBTLE: 0.34,
     MovementStyle.NORMAL: 0.56,
@@ -56,7 +56,11 @@ MOVEMENT_ZOOM_SPEED = {
     MovementStyle.NORMAL: 0.45,
     MovementStyle.DRAMATIC: 0.60,
 }
-SUBJECT_CENTER_Y = 0.42
+SUBJECT_CENTER_Y = 0.42  # salient objects
+# Faces sit between 2/7 and 1/3 from the top so some of the body shows (user preference). Large
+# faces may sit slightly lower, up to FACE_CENTER_Y_MAX, to keep headroom without losing much zoom.
+FACE_CENTER_Y = 0.32
+FACE_CENTER_Y_MAX = 0.36
 
 
 def _subject_zoom_rect(
@@ -84,11 +88,13 @@ def _subject_zoom_rect(
     z = min(z_cap, z_h, z_w)
     cx = 0.5 * (x1 + x2)
     cy_sub = 0.5 * (y1 + y2)
+    targets = (FACE_CENTER_Y, 0.34, FACE_CENTER_Y_MAX) if faces else (SUBJECT_CENTER_Y,)
     while z > 1.05:
         h = h_max / z
-        rect = make_rect(cx, cy_sub + (0.5 - SUBJECT_CENTER_Y) * h, z, w_max, h_max)
-        if not faces or faces_safe_in_rect(rect, faces):
-            return rect
+        for target_y in targets:
+            rect = make_rect(cx, cy_sub + (0.5 - target_y) * h, z, w_max, h_max)
+            if not faces or faces_safe_in_rect(rect, faces):
+                return rect
         z /= 1.06
     return None
 
@@ -139,10 +145,13 @@ def _fit_rect_covering_boxes(
     h_max: float,
     z_max: float,
     margin: float = 0.10,
-    prefer_eye_y: float | None = None,
     prefer_cx: float | None = None,
+    faces: list[FaceDetection] | None = None,
 ) -> NormalizedRect:
-    """Compute tightest aspect-locked rect containing all boxes + margin, respecting Z_max."""
+    """Compute tightest aspect-locked rect containing all boxes + margin, respecting Z_max.
+
+    With ``faces``, their union is placed at FACE_CENTER_Y as far as coverage and bounds allow.
+    """
     if not boxes:
         return make_rect(0.5, 0.5, 1.0, w_max, h_max)
 
@@ -161,7 +170,10 @@ def _fit_rect_covering_boxes(
     h = h_max / z
 
     cx = prefer_cx if prefer_cx is not None else 0.5 * (x1 + x2)
-    cy = (prefer_eye_y + (0.5 - 1.0 / 3.0) * h) if prefer_eye_y is not None else 0.5 * (y1 + y2)
+    cy = 0.5 * (y1 + y2)
+    if faces:
+        face_cy = 0.5 * (min(f.box.y for f in faces) + max(f.box.y2 for f in faces))
+        cy = face_cy + (0.5 - FACE_CENTER_Y) * h
 
     rect = make_rect(cx, cy, z, w_max, h_max)
 
@@ -183,6 +195,8 @@ def _fit_rect_covering_boxes(
             ry = raw_y1
         if raw_y2 > ry + h:
             ry = raw_y2 - h
+    elif faces:
+        ry = min(ry, raw_y1)  # too tall to fit: keep the headroom, let the shoulders run out
     else:
         ry = 0.5 * (raw_y1 + raw_y2) - 0.5 * h
     rx = max(0.0, min(1.0 - w, rx))
@@ -238,7 +252,7 @@ class _PrevShotContext:
 @registry.register(
     slot="framing_planner",
     name="archetype_rule_v1",
-    version="1.1.0",
+    version="1.2.0",
     licence="MIT",
     description="Explainable rule-based Ken Burns framing planner with face safety & variety.",
     tags=("framing", "ken-burns", "face-safe"),
@@ -334,7 +348,12 @@ class ArchetypeRuleFramingPlanner:
         # Safe wide rect covering all faces (if any) or saliency centroid
         if faces:
             face_union_rect = _fit_rect_covering_boxes(
-                [f.padded_box for f in faces], w_max, h_max, min(z_max, 1.06), margin=0.06
+                [f.padded_box for f in faces],
+                w_max,
+                h_max,
+                min(z_max, 1.06),
+                margin=0.06,
+                faces=faces,
             )
         else:
             scx, scy = analysis.saliency.centroid
@@ -366,21 +385,15 @@ class ArchetypeRuleFramingPlanner:
                     h_max,
                     z_tilt,
                     margin=0.05,
-                    prefer_eye_y=faces[0].eye_y,
+                    faces=faces,
                 )
                 # Ensure tilt stays face-safe at both endpoints if possible
                 bot_cy = min(0.75, max(top_r.cy + 0.12, 0.62))
                 bot_r = make_rect(top_r.cx, bot_cy, z_tilt, w_max, h_max)
                 if not faces_safe_in_rect(bot_r, faces):
-                    # Constrain bottom rect so face stays inside (just tighter bottom headroom)
-                    bot_r = _fit_rect_covering_boxes(
-                        [f.box for f in faces],
-                        w_max,
-                        h_max,
-                        1.0,
-                        margin=0.02,
-                        prefer_eye_y=faces[0].eye_y - 0.10,
-                    )
+                    # Lowest rect that keeps the headroom: faces near the top, more body below
+                    head_y = min(f.padded_box.y for f in faces)
+                    bot_r = make_rect(top_r.cx, head_y + 0.5 * top_r.h, z_tilt, w_max, h_max)
             else:
                 top_r = make_rect(0.5, 0.25, z_tilt, w_max, h_max)
                 bot_r = make_rect(0.5, 0.75, z_tilt, w_max, h_max)
@@ -525,7 +538,9 @@ class ArchetypeRuleFramingPlanner:
         # Ultimate face-safe fallback if every tight candidate was rejected
         if not ranked:
             safe_r = (
-                _fit_rect_covering_boxes([f.box for f in faces], w_max, h_max, 1.0, margin=0.0)
+                _fit_rect_covering_boxes(
+                    [f.box for f in faces], w_max, h_max, 1.0, margin=0.0, faces=faces
+                )
                 if faces
                 else make_rect(0.5, 0.5, 1.0, w_max, h_max)
             )

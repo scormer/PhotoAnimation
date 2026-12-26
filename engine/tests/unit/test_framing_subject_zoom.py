@@ -2,22 +2,31 @@
 
 import math
 
+import pytest
+
 from beatframe.planner.framing_planner import ArchetypeRuleFramingPlanner, faces_safe_in_rect
 from beatframe.schema.planning import NormalizedRect
 from beatframe.schema.project import MovementStyle, OutputSpec, PhotoAsset
 from beatframe.schema.vision import BBox, FaceDetection, ImageAnalysis
+from beatframe.vision.faces import _make_padded_box
 
 
 def _scale(r: list[float]) -> float:
     return math.sqrt(r[2] * r[3])
 
 
-def _plan(movement: MovementStyle, duration_s: float = 3.0):
+def _plan(
+    movement: MovementStyle,
+    duration_s: float = 3.0,
+    out: tuple[int, int] = (1920, 1080),
+    face_h: float = 0.13,
+):
     asset = PhotoAsset(id="a", path="a.jpg", filename="a.jpg", sha256="x", w=4032, h=3024)
+    box = BBox(x=0.45, y=0.30, w=0.10, h=face_h)
     face = FaceDetection(
         id="f0",
-        box=BBox(x=0.45, y=0.30, w=0.10, h=0.13),
-        padded_box=BBox(x=0.40, y=0.25, w=0.20, h=0.35),
+        box=box,
+        padded_box=_make_padded_box(box),
         eye_y=0.35,
         score=0.95,
     )
@@ -30,7 +39,7 @@ def _plan(movement: MovementStyle, duration_s: float = 3.0):
         [{"id": "s0", **spec}, {"id": "s1", **spec}],
         {"a": asset},
         {"a": analysis},
-        output=OutputSpec(width=1920, height=1080),
+        output=OutputSpec(width=out[0], height=out[1]),
         movement=movement,
     )
     return plans[0], face
@@ -57,3 +66,13 @@ def test_short_shot_speed_limit():
     plan, _ = _plan(MovementStyle.NORMAL, duration_s=0.8)
     ratio = max(_scale(plan.start), _scale(plan.end)) / min(_scale(plan.start), _scale(plan.end))
     assert ratio <= math.exp(0.45 * 0.8) + 1e-3
+
+
+@pytest.mark.parametrize("out", [(1920, 1080), (1080, 1920)])
+@pytest.mark.parametrize("face_h", [0.10, 0.13, 0.20])
+def test_faces_sit_about_a_third_from_the_top(out: tuple[int, int], face_h: float):
+    plan, face = _plan(MovementStyle.NORMAL, out=out, face_h=face_h)
+    assert plan.why.pattern == "zoom_in_face"
+    x, y, w, h = plan.end
+    assert 2 / 7 <= (face.box.cy - y) / h <= 0.365
+    assert faces_safe_in_rect(NormalizedRect(x=x, y=y, w=w, h=h), [face])
